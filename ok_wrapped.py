@@ -96,7 +96,7 @@ PRICES = {
 LONG = re.compile(r"GPT-(?:6|5\.[456])(?!.*(?:Mini|Nano))")  # above 272,000 input tokens: input twice, output one and a half times
 
 
-def list_price(model, plain, cached, out, short_write=0, long_write=0):
+def list_price(model, plain, cached, out, short_write=0, long_write=0, fast=False):
     """(dollars, dollars if nothing had come from cache), or None for a model without a public price."""
     name = model_name(model)
     if name not in PRICES:
@@ -107,6 +107,8 @@ def list_price(model, plain, cached, out, short_write=0, long_write=0):
         p_in, p_cached, p_out = p_in * 5, p_cached * 5, p_out * 5
     elif LONG.match(name) and prompt > 272_000:
         p_in, p_cached, p_out = p_in * 2, p_cached * 2, p_out * 1.5
+    if fast:  # OpenAI Fast mode, once called priority
+        p_in, p_cached, p_out = (x * (2.5 if name == "GPT-5.5" else 2) for x in (p_in, p_cached, p_out))
     fresh = plain * p_in + short_write * p_in * 1.25 + long_write * p_in * 2
     return (fresh + cached * p_cached + out * p_out) / 1e6, (prompt * p_in + out * p_out) / 1e6
 
@@ -154,11 +156,11 @@ def _codex_usage(path):
     A copied log keeps the time of each event, so time and totals together tell a copy from
     another response that happens to have the same size.
     """
-    seen, tools, model, prev, session, parent, born, unnamed = {}, {}, "", None, str(path), None, None, collections.Counter()
+    seen, tools, model, prev, session, parent, born, unnamed, fast = {}, {}, "", None, str(path), None, None, collections.Counter(), False
     with open(path, "rb") as fh:
         for line in fh:
             head = line[:260]
-            if not (b'"token_count"' in line or b'_call"' in head or b'"turn_context"' in head or b'"session_meta"' in head):
+            if not (b'"token_count"' in line or b'"thread_settings"' in line or b'_call"' in head or b'"turn_context"' in head or b'"session_meta"' in head):
                 continue
             try:
                 e = json.loads(line)
@@ -173,6 +175,8 @@ def _codex_usage(path):
                     session, parent, born = str(p["id"]), p.get("forked_from_id"), local(ts)
             elif e.get("type") == "turn_context":
                 model = str(p.get("model") or model)
+            elif isinstance(p.get("thread_settings"), dict):
+                fast = p["thread_settings"].get("service_tier") in ("priority", "fast")
             elif not local(ts):
                 continue
             elif kind.endswith("_call"):
@@ -192,7 +196,7 @@ def _codex_usage(path):
                     # In a fork, whatever is older than the fork itself belongs to its parent.
                     owner = str(parent) if parent and born and local(ts) < born else session
                     fresh, write = max(0, read - cached), count(last, "cache_write_input_tokens")
-                    usd = list_price(model, max(0, fresh - write), cached, out, min(write, fresh))
+                    usd = list_price(model, max(0, fresh - write), cached, out, min(write, fresh), fast=fast)
                     seen[(ts, *key, read, out)] = (ts, model, fresh, cached, out, owner, usd)
                 prev = key
     return seen, tools

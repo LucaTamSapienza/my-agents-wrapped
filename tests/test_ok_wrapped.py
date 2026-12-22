@@ -189,8 +189,14 @@ class Usage(unittest.TestCase):
         self.assertAlmostEqual(ok.list_price("gpt-6.2-sol", 72_001, 200_000, 1000)[0], .288004 + .04 + .015)
         self.assertAlmostEqual(ok.list_price("claude-haiku-5-5", 100_001, 0, 0)[0], .0500005)
         self.assertIsNone(ok.list_price("gpt-5-codex", 1, 1, 1))
+        self.assertEqual(ok.list_price("gpt-6.2-sol", 1000, 0, 0, fast=True)[0], .004)
         u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
         self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
+
+    def test_codex_fast_mode_costs_twice(self):
+        set_to = lambda tier: {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}
+        self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 100000, 100000, 0), set_to("priority"), ("2026-12-01T10:01:00Z", 200000, 100000, 0), set_to("default"), ("2026-12-01T10:02:00Z", 300000, 100000, 0)])
+        self.assertEqual(self.usage()["bill"]["total"], .2 + .4 + .2)
 
     def test_model_names(self):
         for raw, name in {"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-20260601": "Sonnet 5", "claude-3-5-sonnet-20241022": "Sonnet 3.5", "us.anthropic.claude-opus-4-1-20250805-v1:0": "Opus 4.1",
