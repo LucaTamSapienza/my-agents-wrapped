@@ -10,7 +10,7 @@ header{display:flex;justify-content:space-between;font-size:28px;font-weight:600
 h1{font-size:112px;line-height:.98;font-weight:800;letter-spacing:-.035em;white-space:nowrap}
 h2{font-size:80px;line-height:1.02;letter-spacing:-.035em;font-weight:800;text-wrap:balance;margin-top:52px}
 .lead{font-size:34px;line-height:1.35;color:var(--soft);margin-top:22px;text-wrap:pretty}.blue .lead{color:var(--on-soft)}
-.fill{margin-block:auto}canvas{width:944px;height:430px;margin:auto 0 44px;display:block}.key:last-child{margin-bottom:auto}
+.fill{margin-block:auto}canvas{width:944px;height:430px;margin:auto 0 44px;display:block}.key:has(+.next){margin-bottom:auto}.next{width:112px;align-self:flex-end;fill:none;stroke:#fff;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
 .key{font-size:36px;margin-top:40px}.src{font-size:24px!important;line-height:1.4;color:var(--soft);max-width:none!important}
 svg text{font-size:20px}.legend{font-size:30px;margin-bottom:32px}.legend span:before{width:20px;height:20px;border-radius:5px;margin-right:12px}
 .bars{gap:17px 32px}.bars b{font-size:38px;line-height:1.1}.bars small{font-size:24px;max-width:none;margin-top:2px}.bars div{font-size:32px;gap:18px;white-space:nowrap}.bars s{height:34px;border-radius:0 7px 7px 0}
@@ -21,7 +21,7 @@ svg text{font-size:20px}.legend{font-size:30px;margin-bottom:32px}.legend span:b
 /*{{CHARTS}}*/
 const P1=[];
 const page=(h,p,b)=>P1.push(["",`<h2>${h}</h2>${p?`<p class="lead">${p}</p>`:""}<div class="fill">${b}</div>`]);
-P1.push(["blue",`<canvas id="c"></canvas><h1>${UNIT}</h1><div class="key">${PARTS.map(([k,v],i)=>`<span style="--c:${POSTER[i]}">${k} ${bigs(v)}</span>`).join("")}</div>`]);
+P1.push(["blue",`<canvas id="c"></canvas><h1>${UNIT}</h1><div class="key">${PARTS.map(([k,v],i)=>`<span style="--c:${POSTER[i]}">${k} ${bigs(v)}</span>`).join("")}</div><svg class="next" viewBox="0 0 96 56" aria-hidden="true"><path d="M4 28H88M64 6l24 22-24 22"/></svg>`]);
 if(U){
  page(t(`Level ${LV} of 10: ${LEVELS[LV-1]}`,`Livello ${LV} su 10: ${LEVELS[LV-1]}`),t(`${YEAR} in ${D.year}.`,`${YEAR} nel ${D.year}.`),ladder());
  if(U.bill){const x=v=>usd(EST?two(v):v),about=EST?t("About ","Circa "):"";
