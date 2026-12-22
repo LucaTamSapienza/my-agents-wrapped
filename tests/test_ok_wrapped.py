@@ -1,4 +1,4 @@
-import datetime as dt, html, json, os, re, struct, subprocess, sys, tempfile, unittest
+import datetime as dt, html, json, os, re, struct, subprocess, sys, tempfile, unittest, zlib
 from pathlib import Path
 from unittest import mock
 
@@ -183,11 +183,39 @@ class Usage(unittest.TestCase):
 
     def test_model_names(self):
         for raw, name in {"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-20260601": "Sonnet 5", "claude-3-5-sonnet-20241022": "Sonnet 3.5", "us.anthropic.claude-opus-4-1-20250805-v1:0": "Opus 4.1",
-                          "claude-fable-5-2[1m]": "Fable 5.2", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-5-codex": "GPT-5 Codex", "gpt-5-acme": "GPT-5", "acme/qwen3": "Qwen", "": "Other"}.items():
+                          "claude-fable-5-2[1m]": "Fable 5.2", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-5-codex": "GPT-5 Codex", "gpt-5-acme": "GPT-5", "gpt-1234567890123456789-acme": "Other", "acme/qwen3": "Qwen", "": "Other"}.items():
             self.assertEqual(ok.model_name(raw), name, raw)
+
+    def test_status_updates_do_not_reopen_a_response(self):
+        path = self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10)])
+        with open(path, "a", encoding="utf-8") as fh:
+            for t, info in enumerate(({}, {"total_token_usage": {"total_tokens": 110}, "last_token_usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 7}},
+                                      {"total_token_usage": {"total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "output_tokens": 10}})):
+                fh.write(json.dumps({"timestamp": f"2026-12-01T10:0{t + 1}:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": info}}) + "\n")
+        self.assertEqual(self.usage()["total"], 110)
+
+    def test_fork_leaves_the_past_to_its_parent(self):
+        old, new = ("2026-12-01T09:50:00Z", 110, 100, 10), ("2026-12-01T10:01:00Z", 230, 110, 10)
+        for parent, child in (("a", "b"), ("b", "a")):
+            self.codex(parent + ".jsonl", "P", [old])
+            path = self.codex(child + ".jsonl", "C", [old, new])
+            path.write_text(path.read_text(encoding="utf-8").replace('{"id": "C"}', '{"id": "C", "forked_from_id": "P"}'), encoding="utf-8")
+            u = self.usage()
+            self.assertEqual((u["total"], u["sessions"], u["minutes"], u["crowd"][0]), (230, 2, 10, 1))
+
+    def test_empty_usage_does_not_erase_a_response(self):
+        def row(usage):
+            return {"type": "assistant", "timestamp": "2026-12-01T10:00:00Z", "message": {"id": "m", "usage": usage}}
+        seen, _ = ok._claude_usage(lines(self.dir / "c.jsonl", [row({"input_tokens": 100}), row({})]))
+        self.assertEqual(seen["m"][2], 100)
+
+    def test_private_models_are_counted_but_not_named(self):
+        u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, 10, 0, 0, "s") for i, m in enumerate(("acme-a", "acme-b", "gpt-6-sol"))}, {}, 2026)
+        self.assertEqual((u["model_count"], [m[0] for m in u["models"]]), (3, ["GPT-6 Sol", "Other"]))
 
     def test_calls_without_an_id_are_all_counted(self):
         self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10), {"type": "local_shell_call", "id": "1"}, {"type": "local_shell_call"}, {"type": "local_shell_call"}, {"type": "web_search_call"}, {"type": "function_call_output", "call_id": "9"}])
+        (self.dir / "sessions/2026/12/01/copy.jsonl").write_bytes((self.dir / "sessions/2026/12/01/a.jsonl").read_bytes())
         self.assertEqual(dict(self.usage()["tools"]), {"Shell": 3, "WebSearch": 1})
 
     def test_odd_records_do_not_stop_the_report(self):
@@ -221,8 +249,10 @@ class Browser(unittest.TestCase):
             return done, (Path(d) / "card.png").exists()
 
     def test_broken_png_is_not_reported_as_done(self):
-        good = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + struct.pack(">II", 20, 40)
-        self.assertEqual(self.shot(b"", 1), (False, False))
+        chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+        good = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 20, 40, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\0" * 21 * 40)) + chunk(b"IEND", b"")
+        for n in (0, 8, 16, 24, len(good) - 1):
+            self.assertEqual(self.shot(good[:n], 1), (False, False), n)
         self.assertEqual(self.shot(good, 0), (True, True))
 
     @unittest.skipUnless(ok.find_chrome() and os.name == "posix", "needs a browser that prints the page")

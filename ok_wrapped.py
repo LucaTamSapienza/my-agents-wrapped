@@ -79,11 +79,16 @@ def read_grok():
                 yield when.timestamp(), r.get("session_id"), r.get("prompt")
 
 
+def size(row):
+    """The fuller of two copies of a response: more output first, then more of everything."""
+    return row[4], row[2] + row[3]
+
+
 def _claude_usage(path):
     """One entry per response. Claude Code repeats a response on several lines, each with its full usage."""
     seen, tools = {}, {}
     with open(path, "rb") as fh:
-        for i, line in enumerate(fh):
+        for line in fh:
             if b'"usage"' not in line:
                 continue
             try:
@@ -97,14 +102,14 @@ def _claude_usage(path):
             if not isinstance(u, dict) or not isinstance(rid, str) or not local(ts):
                 continue
             session = f"{e.get('sessionId') or path}/{e.get('agentId') or ''}"
-            out = count(u, "output_tokens")
-            if rid not in seen or out >= seen[rid][4]:
-                fresh = count(u, "input_tokens") + count(u, "cache_creation_input_tokens")
-                seen[rid] = (ts, str(m.get("model") or ""), fresh, count(u, "cache_read_input_tokens"), out, session)
+            fresh = count(u, "input_tokens") + count(u, "cache_creation_input_tokens")
+            row = (ts, str(m.get("model") or ""), fresh, count(u, "cache_read_input_tokens"), count(u, "output_tokens"), session)
+            if rid not in seen or size(row) >= size(seen[rid]):
+                seen[rid] = row
             blocks = m.get("content")
             for j, b in enumerate(blocks if isinstance(blocks, list) else []):
                 if isinstance(b, dict) and b.get("type") == "tool_use":
-                    tools[str(b.get("id") or f"{path}:{i}:{j}")] = (ts, tool_name(b.get("name")))
+                    tools[str(b.get("id") or f"{rid}:{ts}:{j}")] = (ts, tool_name(b.get("name")))
     return seen, tools
 
 
@@ -114,9 +119,9 @@ def _codex_usage(path):
     A copied log keeps the time of each event, so time and totals together tell a copy from
     another response that happens to have the same size.
     """
-    seen, tools, model, prev, session = {}, {}, "", None, str(path)
+    seen, tools, model, prev, session, parent, born, unnamed = {}, {}, "", None, str(path), None, None, collections.Counter()
     with open(path, "rb") as fh:
-        for i, line in enumerate(fh):
+        for line in fh:
             head = line[:260]
             if not (b'"token_count"' in line or b'_call"' in head or b'"turn_context"' in head or b'"session_meta"' in head):
                 continue
@@ -130,20 +135,28 @@ def _codex_usage(path):
             ts, kind = e.get("timestamp"), str(p.get("type") or "")
             if e.get("type") == "session_meta":
                 if session == str(path) and p.get("id"):  # a fork lists its parent after itself
-                    session = str(p["id"])
+                    session, parent, born = str(p["id"]), p.get("forked_from_id"), local(ts)
             elif e.get("type") == "turn_context":
                 model = str(p.get("model") or model)
             elif not local(ts):
                 continue
             elif kind.endswith("_call"):
                 name = p.get("name") or {"local_shell_call": "shell", "web_search_call": "WebSearch"}.get(kind)
-                tools[str(p.get("call_id") or p.get("id") or f"{path}:{i}")] = (ts, tool_name(name, p.get("namespace")))
+                call = p.get("call_id") or p.get("id")
+                if not call:  # same place in a copy of this log, so the copy adds nothing
+                    unnamed[ts] += 1
+                    call = f"{session}:{ts}:{unnamed[ts]}"
+                tools[str(call)] = (ts, tool_name(name, p.get("namespace")))
             elif kind == "token_count" and isinstance(p.get("info"), dict):
                 total, last = (p["info"].get(k) if isinstance(p["info"].get(k), dict) else {} for k in ("total_token_usage", "last_token_usage"))
-                key = (count(total, "total_tokens"), count(total, "input_tokens"), count(total, "output_tokens"), count(last, "total_tokens"))
+                read, cached, out = (count(last, k) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
+                if not read + out:  # a status update, not a response
+                    continue
+                key = tuple(count(total, k) for k in ("total_tokens", "input_tokens", "output_tokens"))
                 if key != prev:
-                    cached = count(last, "cached_input_tokens")
-                    seen[(ts, *key)] = (ts, model, max(0, count(last, "input_tokens") - cached), cached, count(last, "output_tokens"), session)
+                    # In a fork, whatever is older than the fork itself belongs to its parent.
+                    owner = str(parent) if parent and born and local(ts) < born else session
+                    seen[(ts, *key, read, out)] = (ts, model, max(0, read - cached), cached, out, owner)
                 prev = key
     return seen, tools
 
@@ -174,7 +187,7 @@ def tool_name(name, namespace=None):
 
 
 CLAUDE = re.compile(r"claude-(?:(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?|(\d)(?:-(\d))?-(opus|sonnet|haiku))(?!\d)")
-GPT = re.compile(r"gpt-(\d+(?:\.\d+)?)((?:-(?:sol|terra|luna|astra|codex|mini|nano|max|pro|spark))*)(?![\w.])")
+GPT = re.compile(r"\bgpt-(\d{1,2}(?:\.\d{1,2})?)((?:-(?:sol|terra|luna|astra|codex|mini|nano|max|pro|spark))*)(?![\w.])")
 FAMILY = re.compile(r"\b(gemini|glm|qwen|kimi|deepseek|grok|llama|mistral|minimax)", re.I)
 
 
@@ -217,7 +230,7 @@ def read_usage(year, only):
     for agent, (seen, tools) in _parse_all(jobs):
         for k, r in seen.items():
             old = rows.get((agent, k))
-            if old is None or r[4] > old[4]:
+            if old is None or size(r) > size(old):
                 rows[agent, k] = r
         for k, c in tools.items():
             calls.setdefault((agent, k), c)
@@ -229,7 +242,7 @@ SLOT = 5  # minutes
 
 def summarize_usage(rows, calls, year):
     agents, models, days, slots = {}, collections.defaultdict(collections.Counter), collections.Counter(), collections.defaultdict(set)
-    sessions = set()
+    sessions, distinct = set(), set()
     for (agent, _), (ts, model, fresh, cached, out, session) in rows.items():
         total = fresh + cached + out
         when = local(ts)
@@ -239,7 +252,9 @@ def summarize_usage(rows, calls, year):
         a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
         a["months"][when.month - 1] += total
         a["first"] = min(a["first"], when.date().isoformat())
-        models[model_name(model)][agent] += total
+        name = model_name(model)
+        models[name][agent] += total
+        distinct.add(name if re.search(r"\d", name) else model)  # private names are counted, never exported
         days[when.date().isoformat()] += total
         sessions.add((agent, session))
         slots[int(when.timestamp()) // (SLOT * 60)].add((agent, session))
@@ -259,6 +274,7 @@ def summarize_usage(rows, calls, year):
         "total": sum(a["total"] for a in agents.values()),
         **{k: sum(a[k] for a in agents.values()) for k in ("fresh", "cached", "out", "calls")},
         "models": sorted(([m, sum(c.values()), dict(c)] for m, c in models.items()), key=lambda x: (x[0] == "Other", -x[1])),
+        "model_count": len(distinct),
         "tools": tools.most_common(8),
         "peak_day": list(days.most_common(1)[0]),
         "sessions": len(sessions),
@@ -342,9 +358,9 @@ def card_data(s):
     """Only what the card prints: people may share the HTML too."""
     pick = lambda d, *keys: {k: d[k] for k in keys}
     u = s["usage"]
-    return {**pick(s, "year", "first", "span"), "total": pick(s["total"], "messages", "days", "phrases"),
+    return {**pick(s, "year", "first", "span"), "total": {**pick(s["total"], "messages", "days"), "phrases": pick(s["total"]["phrases"], "thanks")},
             "agents": {k: pick(a, "messages") for k, a in s["agents"].items()},
-            "usage": u and {**pick(u, "calls", "minutes"), "agents": {k: pick(a, "total", "first", "months") for k, a in u["agents"].items()}}}
+            "usage": u and {**pick(u, "calls", "minutes"), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
 
 
 def render(template, stats, lang, name):
@@ -384,8 +400,9 @@ def screenshot(page, png, width, height, scale=2):
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
         except (OSError, subprocess.TimeoutExpired):
             pass
-        head = shot.read_bytes()[:24] if shot.exists() else b""
-        if head[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", head[16:24]) != (width * scale, height * scale):
+        data = shot.read_bytes() if shot.exists() else b""
+        whole = data[:8] == b"\x89PNG\r\n\x1a\n" and b"IDAT" in data and data[-8:-4] == b"IEND"
+        if not whole or struct.unpack(">II", data[16:24]) != (width * scale, height * scale):
             return False
         shutil.move(str(shot), str(png))
         return True

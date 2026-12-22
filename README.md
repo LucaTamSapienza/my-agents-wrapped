@@ -7,7 +7,7 @@ It reads **Claude Code**, **Codex** and **Grok** (the terminal app, messages onl
 - `report.html`, a page with all the charts and your level from 1 to 10;
 - `card.png`, a 4:5 card to share, with your token count written in dots.
 
-<img src="docs/card.png" width="420" alt="Example card with invented numbers: 18.5 billion tokens, level Band">
+<img src="docs/card.png" width="420" alt="Example card with invented numbers: 18.5 billion tokens, level 6, Sextet">
 
 The numbers in this picture are invented (`--demo`).
 
@@ -41,7 +41,7 @@ Your level comes from the tokens of the whole year:
 
 | Level | Tokens in the year |
 |---|---|
-| 10 Philharmonic | over 250 billion |
+| 10 Philharmonic | 250 billion or more |
 | 9 Orchestra | 100 to 250 billion |
 | 8 Big band | 50 to 100 billion |
 | 7 Band | 25 to 50 billion |

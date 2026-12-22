@@ -31,7 +31,6 @@ const AVERAGE = 1313604995996 / 40;
 const SOURCE = "https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026";
 const FROM = [0, 1e8, 5e8, 1e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11];
 const LEVELS = ["Solo", "Duo", "Trio", t("Quartet", "Quartetto"), t("Quintet", "Quintetto"), t("Sextet", "Sestetto"), "Band", "Big band", "Orchestra", t("Philharmonic", "Filarmonica")];
-const MT = [...Array(12)].map((_, i) => U ? Object.values(U.agents).reduce((s, a) => s + a.months[i], 0) : 0), BEST = Math.max(...MT);
 const longM = i => new Date(2024, i, 15).toLocaleDateString(L === "it" ? "it-IT" : "en-US", {month: "long"});
 const levelOf = x => FROM.filter(y => x >= y).length, LV = levelOf(HERO); // 1 to 10
 const hour = h => L === "it" ? `${h}:00` : `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
