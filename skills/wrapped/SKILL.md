@@ -15,16 +15,21 @@ The script counts. You check whether the logs tell the whole year and, where the
 python3 "${CLAUDE_PLUGIN_ROOT}/wrapped.py" --facts
 ```
 
+If the user names more than one folder of logs, join them first: see the end of `LOGS.md`.
+
 It prints JSON with dates and counts only. It can take a few minutes. Use the same `--year` and `--only` in every step if the user asks for them. For each agent and month:
 
 - `tokens_in_logs`, `days_with_logs`: counted, exact.
 - `days_worked`: days with a message or with activity in Claude Code's summary. `days_worked_without_logs`: how many of them have no log at all.
+- `sessions_in_history`, `sessions_without_logs`: the sessions the user wrote in, and how many of them have no log left. It is the best sign of how much of a month is gone: a month can have a log for most days and still miss most sessions.
 - `days_before_log_cleanup`: Claude Code deletes sessions idle for longer than its cleanup period. Before `claude_logs_deleted_if_idle_before`, even a day with logs may hold only the sessions resumed later.
 - `messages_on_days_in_summary`: messages on the days the summary covers. `days_with_neither`: days worked with no log and no summary.
 - `summary_tokens`: what Claude Code's own summary says for the month. `claude_summary` has its first and last day and the tokens by model since the first day, which can be in an earlier year: `daily_tokens_in_other_years` says how much to leave out.
 - `complete: false`: work is known but some logs are gone.
 
 If every month is `complete`, go to step 3 with no estimate.
+
+The facts are usually enough. When they are not (a month looks wrong, the user does not recognise a number, two sources disagree, there may be logs in another folder), you can look at the logs yourself: read `LOGS.md`, next to this file, first. It explains where they are, how to read them, how to reason about them and what never to print.
 
 ## 2. Estimate what is missing, if the data allow it
 
@@ -67,4 +72,4 @@ Look at `card.png` and at the months in the report. A month near zero next to ve
 
 Show the card if you can display images. Reply in the user's language, briefly: the total and the level, how much was **counted** and how much is **your estimate**, the range (half to all of the summary, if you had nothing to compare it with), the months that stay unknown, and the paths. `carousel.pdf` can be uploaded to LinkedIn as a document. If they remember a month differently, look at the facts again; change the estimate only if the facts support it.
 
-Do not open the log files yourself: the script reads them and makes no network requests. Do not upload or publish anything.
+The script makes no network requests. Do not upload or publish anything.

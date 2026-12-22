@@ -290,10 +290,11 @@ def summarize_usage(rows, calls, year):
         when = local(ts)
         if not total or when is None or when.year != year:
             continue
-        a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0, "days": collections.Counter()})
+        a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0, "days": collections.Counter(), "ids": {}})
         a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
         a["months"][when.month - 1] += total
         a["days"][when.date().isoformat()] += total
+        a["ids"][session.split("/")[0]] = 1
         a["first"] = min(a["first"], when.date().isoformat())
         name = model_name(model)
         models[name][agent] += total
@@ -362,11 +363,25 @@ def read_summary(year):
     return {"first": day_of(s.get("firstSessionDate")), "last": day_of(s.get("lastComputedDate")), "active": active, "daily": daily, "other_years": sum(other.values()), "models": models}
 
 
-def coverage(usage, typed, summary, year, only, today=None):
+def sessions_by_month(rows, year):
+    """The sessions the prompt history knows, by month. Commands alone do not make a session that should have a log."""
+    out = collections.defaultdict(set)
+    for ts, session, text in rows:
+        try:
+            when = dt.datetime.fromtimestamp(ts)
+        except (ValueError, OverflowError, OSError):
+            continue
+        if session and when.year == year and isinstance(text, str) and text.strip() and text.strip()[0] not in "/!":
+            out[when.month].add(str(session))
+    return out
+
+
+def coverage(usage, typed, sessions, summary, year, only, today=None):
     """For each agent and month: tokens in the logs, days of work we know of, and how many of those days have no log.
 
     An old log does not prove that everything after it is there: Claude Code deletes a session `cleanupPeriodDays` after
-    its last use, so one resumed session can keep a single line of a month whose other sessions are gone.
+    its last use, so one resumed session can keep a single line of a month whose other sessions are gone. The best proof is
+    the prompt history: which of its sessions still have a log. Without it, only the cleanup date is left to go by.
     """
     keep = _json(_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "settings.json").get("cleanupPeriodDays")
     keep = keep if isinstance(keep, int) and not isinstance(keep, bool) and 0 < keep < 10 ** 5 else 30
@@ -374,6 +389,7 @@ def coverage(usage, typed, summary, year, only, today=None):
     out = {}
     for agent in sorted({"Claude Code", "Codex"} & set(only)):
         logs = usage["agents"].get(agent, {}).get("days", {}) if usage else {}
+        ids = set((usage["agents"].get(agent) or {}).get("ids", ())) if usage else set()
         sent = collections.Counter(w.date().isoformat() for w, _ in typed.get(agent, []))
         told = summary["active"] | set(summary["daily"]) if agent == "Claude Code" else set()
         worked = set(sent) | told | set(logs)
@@ -390,7 +406,9 @@ def coverage(usage, typed, summary, year, only, today=None):
                            summary_tokens_on_days_with_logs=sum(summary["daily"][d] for d in logged),
                            tokens_in_logs_on_those_days=sum(logs[d] for d in logged if summary["daily"][d]), days_in_summary=len(inside(told)),
                            messages_on_days_in_summary=sum(sent[d] for d in inside(told)), days_with_neither=sum(d not in told for d in lost))
-            row["complete"] = not maybe and len(lost) <= .2 * len(known)
+            began = sessions.get(agent, {}).get(m, set())
+            row.update(sessions_in_history=len(began), sessions_without_logs=len(began - ids))
+            row["complete"] = (len(began - ids) <= .2 * len(began) if began else not maybe) and len(lost) <= .2 * len(known)
             if known or logged:
                 months.append(row)
         if months:
@@ -484,6 +502,7 @@ def mark_gaps(usage, cover):
     usage["gaps"] = sorted(every)
     for a in usage["agents"].values():
         a.pop("days", None)
+        a.pop("ids", None)
 
 
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
@@ -684,7 +703,7 @@ def main(argv=None):
         raw = {k: list(read()) for k, read in SOURCES.items() if k in only}
         data = {k: clean(v, a.year, exclude) for k, v in raw.items()}
         usage, summary = read_usage(a.year, only), read_summary(a.year)
-        cover, kept_from = coverage(usage, {k: clean(v, a.year) for k, v in raw.items()}, summary, a.year, only)
+        cover, kept_from = coverage(usage, {k: clean(v, a.year) for k, v in raw.items()}, {k: sessions_by_month(v, a.year) for k, v in raw.items()}, summary, a.year, only)
         if a.facts:
             print(json.dumps(facts(usage, cover, kept_from, summary, a.year), indent=1))
             return
@@ -714,7 +733,8 @@ def main(argv=None):
     if used and stats["usage"].get("estimated"):
         print(f"\n{stats['usage']['estimated'] / 1e9:.2f}B of these tokens are an estimate. The rest is counted from the logs.")
     if used and stats["usage"]["gaps"]:
-        print(f"\nLogs are incomplete for months {', '.join(map(str, stats['usage']['gaps']))}: some tokens are missing from the total. An agent can look at `--facts` and add an estimate: see skills/wrapped/SKILL.md.")
+        print(f"\nLogs are incomplete for months {', '.join(map(str, stats['usage']['gaps']))}: some tokens are missing from the total."
+              + ("" if stats["usage"].get("estimated") else " An agent can look at `--facts` and see whether an estimate is possible: skills/wrapped/SKILL.md."))
     print(f"\nReport: {report}")
     why = "the browser could not make the PNG" if find_chrome() else "install Chrome to get a PNG"
     print(f"Card:   {png}" if made else f"Card:   {card}  ({why})")

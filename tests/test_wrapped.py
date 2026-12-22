@@ -193,7 +193,7 @@ class Usage(unittest.TestCase):
         u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
         self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
 
-    def check(self, logs, messages=(), summary=None, only=("Claude Code",), keep=None, today=dt.date(2026, 12, 22)):
+    def check(self, logs, messages=(), summary=None, only=("Claude Code",), keep=None, today=dt.date(2026, 12, 22), sessions=None):
         """usage and coverage from {day: tokens} in the logs, days with a message, and Claude Code's own summary."""
         for name, content in (("stats-cache.json", summary), ("settings.json", keep and {"cleanupPeriodDays": keep})):
             (self.dir / name).write_text(content if isinstance(content, str) else json.dumps(content or {}), encoding="utf-8")
@@ -202,7 +202,7 @@ class Usage(unittest.TestCase):
         typed = {"Claude Code": [(dt.datetime.fromisoformat(d + "T12:00"), "hi") for d in messages]}
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
             info = ok.read_summary(2026)
-            cover, kept_from = ok.coverage(usage, typed, info, 2026, only, today)
+            cover, kept_from = ok.coverage(usage, typed, {"Claude Code": sessions or {}}, info, 2026, only, today)
         return usage, cover, ok.facts(usage, cover, kept_from, info, 2026)
 
     def gaps(self, usage, cover):
@@ -243,6 +243,17 @@ class Usage(unittest.TestCase):
         self.assertEqual(self.gaps(*self.check(logs, logs, keep=400)[:2]), [])
         self.assertEqual(self.gaps(*self.check(logs, [*logs, "2026-10-20"], keep=400)[:2]), [])  # one message with no answer
         self.assertEqual(self.gaps(*self.check(logs, [*logs, "2026-10-20", "2026-10-21", "2026-10-22"], keep=400)[:2]), [10])
+
+    def test_the_history_says_which_sessions_lost_their_log(self):
+        logs = {**{f"2026-11-{d:02}": 100 for d in range(1, 30)}, **self.DECEMBER}  # every day has a log, from session "s"
+        gone = {11: {"s", "a", "b"}, 12: {"s"}}
+        usage, cover, info = self.check(logs, logs, sessions=gone)
+        self.assertEqual(self.gaps(usage, cover), [11])
+        self.assertEqual([(m["sessions_in_history"], m["sessions_without_logs"]) for m in info["agents"]["Claude Code"]["months"]], [(3, 2), (1, 0)])
+        # Old, but every session is still there: a folder that is no longer cleaned up.
+        self.assertEqual(self.gaps(*self.check(logs, logs, sessions={11: {"s"}, 12: {"s"}})[:2]), [])
+        rows = [(T0, "a", "hi"), (T0, "b", "/clear"), (T0, None, "hi"), (T0, "c", None), (1e20, "d", "hi")]
+        self.assertEqual(ok.sessions_by_month(rows, 2026), {3: {"a"}})
 
     def test_damaged_summaries_are_ignored(self):
         for bad in ("[]", "{", "[" * 5000, {"dailyActivity": 3, "dailyModelTokens": {}, "modelUsage": []}, {"firstSessionDate": 5, "dailyActivity": ["x", {"date": "2026-1-2"}, {"date": None}],
