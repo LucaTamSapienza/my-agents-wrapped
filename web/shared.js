@@ -10,21 +10,30 @@ const one = (x, a, b) => `${n(x)} ${Math.round(x) === 1 ? a : b}`;
 const elide = iso => [1, 8, 11].includes(+iso.slice(8)), il = iso => (elide(iso) ? "l’" : "il ") + day(iso), dal = iso => (elide(iso) ? "dall’" : "dal ") + day(iso);
 const U = D.usage;
 /* 28500000000 -> ["28.5", "billion"] */
-const big = x => { const [v, u] = x >= 1e9 ? [x / 1e9, t("billion", "miliardi")] : x >= 1e6 ? [x / 1e6, t("million", "milioni")] : x >= 1e4 ? [x / 1e3, t("thousand", "mila")] : [x, ""]; return [v >= 100 || !u ? n(v) : dec(v), u]; };
+const big = x => {
+  const [v, u, u1] = x >= 9.995e8 ? [x / 1e9, t("billion", "miliardi"), t("billion", "miliardo")] : x >= 999500 ? [x / 1e6, t("million", "milioni"), t("million", "milione")] : x >= 1e4 ? [x / 1e3, t("thousand", "mila"), ""] : [x, "", ""];
+  const f = v >= 100 || !u ? n(v) : dec(v); return [f, f === "1" ? u1 : u];
+};
 const bigs = x => big(x).join(" ").trim();
+/* "9,7 miliardi di token", but "500 token" and "31,3 mila token" */
+const unit = x => [big(x)[1], L === "it" && x >= 999500 ? "di" : "", t(x === 1 ? "token" : "tokens", "token")].filter(Boolean).join(" "), tok = x => `${big(x)[0]} ${unit(x)}`;
+const work = m => m < 60 ? [n(m), t("minutes", "minuti")] : [n(m / 60), Math.round(m / 60) === 1 ? t("hour", "ora") : t("hours", "ore")];
 // The poster number: tokens, or messages when an agent keeps no token log. Each dot is a round amount.
 const PARTS = Object.entries(U ? U.agents : D.agents).map(([k, a]) => [k, U ? a.total : a.messages]);
 const HERO = PARTS.reduce((a, p) => a + p[1], 0), POSTER = ["#fff", "#FF7A4D", "#8FF0D6"];
 // Under 300 of something, each one takes several dots: otherwise the digits would be a few blobs.
 const DOT = HERO < 300 ? 1 / Math.ceil(600 / Math.max(1, HERO)) : (() => { for (let e = 0; e < 13; e++) for (const m of [1, 2, 5]) if (HERO / (m * 10 ** e) <= 4200) return m * 10 ** e; })();
 const DOTS = PARTS.map(p => Math.max(1, Math.round(p[1] / DOT)));
-const UNIT = [big(HERO)[1], U ? t("tokens", "token") : t("messages", "messaggi")].filter(Boolean).join(L === "it" && U && HERO >= 1e6 ? " di " : " ");
-/* Monthly tokens of 37 developers in October 2026: TokenMaxxer, "The State of AI Coding in 2026". The level names are ours. */
+const UNIT = U ? unit(HERO) : [big(HERO)[1], HERO === 1 ? t("message", "messaggio") : t("messages", "messaggi")].filter(Boolean).join(" ");
+/* Ten steps over the best month. The steps and names are ours; the shares are from TokenMaxxer, "The State of AI Coding in 2026":
+   37 developers in October 2026, 12 under 1 billion, 21 up to 10 billion, 4 above, median 2 billion. */
 const SOURCE = "https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026";
-const LEVELS = [{name: "Solo", devs: 12, range: t("under 1 billion", "sotto 1 miliardo")}, {name: "Band", devs: 21, range: t("1 to 10 billion", "da 1 a 10 miliardi")}, {name: "Orchestra", devs: 4, range: t("over 10 billion", "sopra 10 miliardi")}];
+const FROM = [0, 5e7, 2e8, 5e8, 1e9, 2e9, 5e9, 1e10, 2e10, 5e10];
+const LEVELS = ["Solo", "Duo", "Trio", t("Quartet", "Quartetto"), t("Quintet", "Quintetto"), t("Sextet", "Sestetto"), "Band", "Big band", "Orchestra", t("Philharmonic", "Filarmonica")];
+const GROUPS = [[8, 10, 4], [5, 7, 21], [1, 4, 12]]; // first level, last level, developers
 const MT = [...Array(12)].map((_, i) => U ? Object.values(U.agents).reduce((s, a) => s + a.months[i], 0) : 0), BEST = Math.max(...MT);
 const longM = i => new Date(2024, i, 15).toLocaleDateString(L === "it" ? "it-IT" : "en-US", {month: "long"});
-const LV = BEST > 1e10 ? 2 : BEST >= 1e9 ? 1 : 0;
+const LV = FROM.filter(x => BEST >= x).length; // 1 to 10
 const hour = h => L === "it" ? `${h}:00` : `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 const rand = s => () => (s = Math.imul(s ^ s >>> 15, s | 1), s ^= s + Math.imul(s ^ s >>> 7, s | 61), ((s ^ s >>> 14) >>> 0) / 4294967296);
 

@@ -1,4 +1,4 @@
-import datetime as dt, json, os, re, sys, tempfile, unittest
+import datetime as dt, html, json, os, re, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -42,6 +42,10 @@ class Cleaning(unittest.TestCase):
         rows = [(T0, "s", "ok"), (T0 + 1, "s", "ok"), (T0 + 60, "s", "ok")]
         self.assertEqual(len(ok.clean(rows, 2026)), 2)
 
+    def test_double_entry_is_per_text_and_from_the_last_kept(self):
+        self.assertEqual(len(ok.clean([(T0, "s", "a"), (T0 + 1, "s", "b"), (T0 + 2, "s", "a")], 2026)), 2)
+        self.assertEqual(len(ok.clean([(T0, "s", "a"), (T0 + 4, "s", "a"), (T0 + 8, "s", "a")], 2026)), 2)
+
     def test_exclude(self):
         self.assertEqual(ok.clean([(T0, "s", "[bot] go")], 2026, [re.compile(r"^\[bot\]")]), [])
 
@@ -50,16 +54,16 @@ class Output(unittest.TestCase):
     def test_pages_never_contain_your_words(self):
         s = ok.build({"Codex": msgs("secretclient ok", "secretclient </script><b>x")}, 2026)
         for page in ("card.html", "report.html"):
-            html = ok.render(page, s, "en", "</script><img>")
-            self.assertNotIn("secretclient", html)
-            self.assertNotIn("</script><img>", html)
+            page_html = ok.render(page, s, "en", "</script><img>")
+            self.assertNotIn("secretclient", page_html)
+            self.assertNotIn("</script><img>", page_html)
 
     def test_pages_load_nothing_and_link_only_the_source(self):
         s = ok.demo(2026)
         for page in ("card.html", "report.html"):
-            html = ok.render(page, s, "en", "")
-            self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"})
-            self.assertIsNone(re.search(r"<(?:script|img|iframe|link)[^>]+(?:src|href)=|url\((?!data:)|\bfetch\(|XMLHttpRequest|sendBeacon", html))
+            page_html = ok.render(page, s, "en", "")
+            self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", page_html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"})
+            self.assertIsNone(re.search(r"<(?:script|img|iframe|link)[^>]+(?:src|href)=|url\((?!data:)|\bfetch\(|XMLHttpRequest|sendBeacon", page_html))
         self.assertIn("default-src 'none'", ok.render("report.html", s, "en", ""))
 
     def test_demo_is_stable_and_complete(self):
@@ -101,8 +105,8 @@ class Usage(unittest.TestCase):
             return {"type": "assistant", "timestamp": "2026-12-01T10:00:00Z", "message": {"id": rid, "model": "claude-opus-5-6",
                     "usage": {"input_tokens": 5, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 100, "output_tokens": out},
                     "content": [{"type": "tool_use", "id": tool, "name": "mcp__client__query"}]}}
-        path, seen, tools = ok._claude_usage(lines(self.dir / "a.jsonl", [row("m1", 1, "t1"), row("m1", 7, "t2"), row("m2", 3, "t2")]))
-        u = ok.summarize_usage({("Claude Code", k): (*r, path) for k, r in seen.items()}, {("Claude Code", k): c for k, c in tools.items()}, 2026)
+        seen, tools = ok._claude_usage(lines(self.dir / "a.jsonl", [row("m1", 1, "t1"), row("m1", 7, "t2"), row("m2", 3, "t2")]))
+        u = ok.summarize_usage({("Claude Code", k): r for k, r in seen.items()}, {("Claude Code", k): c for k, c in tools.items()}, 2026)
         self.assertEqual((u["fresh"], u["cached"], u["out"], u["calls"]), (30, 200, 10, 2))
         self.assertEqual(u["tools"], [("MCP", 2)])  # server names stay out
         self.assertEqual(u["models"][0][:2], ["Opus 5.6", 240])
@@ -114,14 +118,14 @@ class Usage(unittest.TestCase):
         def call(i, name):
             return {"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": {"type": "function_call", "call_id": i, "name": name}}
         ctx = {"timestamp": "2026-12-01T10:00:00Z", "type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}
-        path, seen, tools = ok._codex_usage(lines(self.dir / "b.jsonl", [ctx, count(110, 100, 80, 10), count(110, 100, 80, 10), count(230, 115, 100, 5), call("c1", "exec"), call("c2", "wait")]))
-        u = ok.summarize_usage({("Codex", k): (*r, path) for k, r in seen.items()}, {("Codex", k): c for k, c in tools.items()}, 2026)
+        seen, tools = ok._codex_usage(lines(self.dir / "b.jsonl", [ctx, count(110, 100, 80, 10), count(110, 100, 80, 10), count(230, 115, 100, 5), call("c1", "exec"), call("c2", "wait")]))
+        u = ok.summarize_usage({("Codex", k): r for k, r in seen.items()}, {("Codex", k): c for k, c in tools.items()}, 2026)
         self.assertEqual((u["fresh"], u["cached"], u["out"], u["calls"]), (35, 180, 15, 1))
         self.assertEqual(u["models"][0][0], "GPT-6.2 Sol")
 
     def test_unreadable_timestamps_are_skipped(self):
         good = ("2026-06-01T10:00:00.123456789Z", "gpt-5", 1, 1, 1, "f")
-        u = ok.summarize_usage({("Codex", 1): good, ("Codex", 2): ("soon", *good[1:]), ("Codex", 3): (None, *good[1:])}, {("Codex", 1): ("?", "exec")}, 2026)
+        u = ok.summarize_usage({("Codex", 1): good, ("Codex", 2): ("soon", *good[1:]), ("Codex", 3): (None, *good[1:])}, {("Codex", 1): ("?", "Shell")}, 2026)
         self.assertEqual((u["total"], u["calls"]), (3, 0))
 
     def test_one_process_when_the_system_refuses_more(self):
@@ -129,8 +133,116 @@ class Usage(unittest.TestCase):
         with mock.patch.object(ok.concurrent.futures, "ProcessPoolExecutor", side_effect=OSError):
             self.assertEqual(len(ok._parse_all(jobs)), 30)
 
+    def test_timestamps_with_any_number_of_decimals(self):
+        for d in range(10):
+            self.assertIsNotNone(ok.local("2026-06-01T10:00:00" + ("." + "123456789"[:d] if d else "") + "Z"), d)
+
+    def codex(self, name, sid, rows, model="gpt-6.2-sol", folder="sessions/2026/12/01"):
+        """rows: (time, running total, input, output) or a payload."""
+        d = self.dir / folder; d.mkdir(parents=True, exist_ok=True)
+        out = [{"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"id": sid}},
+               {"timestamp": "2026-12-01T10:00:00Z", "type": "turn_context", "payload": {"model": model}}]
+        for r in rows:
+            if isinstance(r, dict):
+                out.append({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": r})
+            else:
+                t, total, i, o = r
+                out.append({"timestamp": t, "type": "event_msg", "payload": {"type": "token_count", "info": {
+                    "total_token_usage": {"total_tokens": total}, "last_token_usage": {"input_tokens": i, "output_tokens": o, "total_tokens": i + o}}}})
+        return lines(d / name, out)
+
+    def usage(self, year=2026):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.dir), "CLAUDE_CONFIG_DIR": str(self.dir / "none")}), mock.patch("builtins.print"):
+            return ok.read_usage(year, {"Codex"})
+
+    def test_equal_sizes_in_two_sessions_are_two_responses(self):
+        self.codex("a.jsonl", "A", [("2026-03-01T10:00:00Z", 110, 100, 10)])
+        self.codex("b.jsonl", "B", [("2026-04-01T10:00:00Z", 110, 100, 10)], "gpt-6-astra")
+        u = self.usage()
+        self.assertEqual((u["total"], u["sessions"], len(u["models"])), (220, 2, 2))
+
+    def test_copied_log_counts_once_in_any_order(self):
+        first, second = ("2026-12-01T10:00:00.1Z", 110, 100, 10), ("2026-12-01T10:01:00Z", 230, 110, 10)
+        for short, long in (("a", "b"), ("b", "a")):
+            self.codex(short + ".jsonl", "S", [first]); self.codex(long + ".jsonl", "S", [first, second])
+            u = self.usage()
+            self.assertEqual((u["total"], u["sessions"], u["crowd"][0], u["minutes"]), (230, 1, 1, 5))
+
+    def test_session_resumed_years_later(self):
+        self.codex("a.jsonl", "A", [("2026-06-01T10:00:00Z", 110, 100, 10)], folder="sessions/2024/01/01")
+        self.assertEqual(self.usage()["total"], 110)
+
+    def test_private_names_never_reach_a_page(self):
+        call = {"type": "function_call", "name": "CANARY_TOOL"}
+        self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10), {**call, "namespace": "mcp__CANARY", "call_id": "1"}, {**call, "call_id": "2"}], "local/CANARY_MODEL")
+        s = ok.build({"Codex": msgs("ok")}, 2026, self.usage())
+        self.assertEqual((sorted(s["usage"]["tools"]), s["usage"]["models"][0][0]), ([("MCP", 1), ("Other", 1)], "Other"))
+        for page in ("card.html", "report.html"):
+            self.assertNotIn("CANARY", ok.render(page, s, "en", ""))
+        self.assertNotIn("calendar\":", ok.render("card.html", s, "en", ""))
+
+    def test_model_names(self):
+        for raw, name in {"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-20260601": "Sonnet 5", "claude-3-5-sonnet-20241022": "Sonnet 3.5", "us.anthropic.claude-opus-4-1-20250805-v1:0": "Opus 4.1",
+                          "claude-fable-5-2[1m]": "Fable 5.2", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-5-codex": "GPT-5 Codex", "gpt-5-acme": "GPT-5", "acme/qwen3": "Qwen", "": "Other"}.items():
+            self.assertEqual(ok.model_name(raw), name, raw)
+
+    def test_calls_without_an_id_are_all_counted(self):
+        self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10), {"type": "local_shell_call", "id": "1"}, {"type": "local_shell_call"}, {"type": "local_shell_call"}, {"type": "web_search_call"}, {"type": "function_call_output", "call_id": "9"}])
+        self.assertEqual(dict(self.usage()["tools"]), {"Shell": 3, "WebSearch": 1})
+
+    def test_odd_records_do_not_stop_the_report(self):
+        path = self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10)])
+        with open(path, "a", encoding="utf-8") as fh:
+            for info in ("x", {"total_token_usage": 3, "last_token_usage": {"input_tokens": "many"}}):
+                fh.write(json.dumps({"timestamp": "2026-12-01T10:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": info}}) + "\n")
+            fh.write(json.dumps({"timestamp": 5, "type": "turn_context", "payload": "x"}) + '\n["token_count"]\n')
+        self.assertEqual(self.usage()["total"], 110)
+        def row(ts, usage):
+            return {"type": "assistant", "timestamp": ts, "message": {"id": "m", "usage": usage, "content": "x"}}
+        seen, _ = ok._claude_usage(lines(self.dir / "c.jsonl", [row("2026-12-01T10:00:00Z", {"output_tokens": 5}), row("soon", {"output_tokens": 5}), row("2026-12-01T10:00:00Z", "x")]))
+        self.assertEqual([r[0] for r in seen.values()], ["2026-12-01T10:00:00Z"])
+
+    def test_model_used_by_two_agents_keeps_both(self):
+        u = ok.summarize_usage({(a, 1): ("2026-06-01T10:00:00Z", "gpt-6-sol", n, 0, 0, "s") for a, n in (("Claude Code", 15), ("Codex", 30))}, {}, 2026)
+        self.assertEqual(u["models"], [["GPT-6 Sol", 45, {"Claude Code": 15, "Codex": 30}]])
+        self.assertEqual(u["sessions"], 2)
+
     def test_other_years_left_out(self):
         self.assertIsNone(ok.summarize_usage({("Codex", 1): ("2025-06-01T10:00:00Z", "gpt-5", 1, 1, 1, "f")}, {}, 2026))
+
+
+class Browser(unittest.TestCase):
+    def shot(self, content, code):
+        def run(cmd, **_):
+            Path(next(c for c in cmd if c.startswith("--screenshot="))[13:]).write_bytes(content)
+            return mock.Mock(returncode=code)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ok, "find_chrome", return_value="chrome"), mock.patch.object(ok.subprocess, "run", run):
+            done = ok.screenshot(Path(d) / "card.html", Path(d) / "card.png", 10, 20)
+            return done, (Path(d) / "card.png").exists()
+
+    def test_broken_png_is_not_reported_as_done(self):
+        good = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + struct.pack(">II", 20, 40)
+        self.assertEqual(self.shot(b"", 1), (False, False))
+        self.assertEqual(self.shot(good, 0), (True, True))
+
+    @unittest.skipUnless(ok.find_chrome() and os.name == "posix", "needs a browser that prints the page")
+    def test_small_numbers_read_well(self):
+        night = [(dt.datetime(2026, 12, 8, 1, 35), "hello")]
+        usage = ok.summarize_usage({("Claude Code", 1): ("2026-12-08T10:00:00Z", "claude-opus-5-6", 1000001, 0, 0, "s"), ("Codex", 1): ("2026-12-08T10:00:00Z", "gpt-6-sol", 900000, 0, 0, "s")}, {}, 2026)
+        cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
+                 ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
+                 ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"])]
+        with tempfile.TemporaryDirectory() as d:
+            for i, (page, lang, u, wanted) in enumerate(cases):
+                path = Path(d) / f"{i}.html"
+                path.write_text(ok.render(page, ok.build({"Claude Code": night}, 2026, u), lang, ""), encoding="utf-8")
+                root = ["--no-sandbox"] if os.geteuid() == 0 else []
+                dom = subprocess.run([ok.find_chrome(), *root, "--headless=new", "--disable-gpu", f"--user-data-dir={d}/p", "--virtual-time-budget=2000", "--dump-dom", path.as_uri()],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8")
+                body = html.unescape(dom.split("<body>")[1].split("<script>")[0] if page == "report.html" else dom.split("<body>")[1])
+                for w in wanted:
+                    self.assertIn(w, body)
+                self.assertNotRegex(body.split("const D=")[0], r"NaN|undefined|Infinity|null")
 
 
 if __name__ == "__main__":

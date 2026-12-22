@@ -4,7 +4,7 @@
 Reads what Claude Code, Codex and Grok keep locally: tokens, models, tool calls and
 prompt history. Writes a report and a shareable card. Standard library only, no network.
 """
-import argparse, base64, collections, concurrent.futures, concurrent.futures.process, datetime as dt, json, os, random, re, shutil, statistics, subprocess, sys, tempfile, webbrowser
+import argparse, base64, collections, concurrent.futures, concurrent.futures.process, datetime as dt, json, os, random, re, shutil, statistics, struct, subprocess, sys, tempfile, webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -42,6 +42,21 @@ def _env_dir(var, default):
     return Path(os.environ.get(var) or Path.home() / default)
 
 
+def local(ts):
+    """Local time of an ISO timestamp, or None when it cannot be read. Python 3.9 only takes 3 or 6 decimals."""
+    try:
+        ts = re.sub(r"\.(\d+)", lambda m: "." + m[1][:6].ljust(6, "0"), ts).replace("Z", "+00:00")
+        return dt.datetime.fromisoformat(ts).astimezone()
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def count(d, key):
+    """A token count, or 0 for anything that is not a sensible number."""
+    v = d.get(key)
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e15 else 0
+
+
 def read_claude():
     for r in _jsonl(_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "history.jsonl"):
         if isinstance(r.get("timestamp"), (int, float)):
@@ -59,92 +74,118 @@ def read_grok():
         for r in _jsonl(path):
             if r.get("is_bash"):
                 continue
-            try:
-                ts = dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d*", r"\1", r["timestamp"]).replace("Z", "+00:00")).timestamp()
-            except (KeyError, TypeError, ValueError):
-                continue
-            yield ts, r.get("session_id"), r.get("prompt")
+            when = local(r.get("timestamp"))
+            if when:
+                yield when.timestamp(), r.get("session_id"), r.get("prompt")
 
 
 def _claude_usage(path):
     """One entry per response. Claude Code repeats a response on several lines, each with its full usage."""
     seen, tools = {}, {}
     with open(path, "rb") as fh:
-        for line in fh:
+        for i, line in enumerate(fh):
             if b'"usage"' not in line:
                 continue
             try:
                 e = json.loads(line)
-                m = e["message"]
-                u, rid, ts = m["usage"], m["id"], e["timestamp"]
-            except (ValueError, KeyError, TypeError):
+            except ValueError:
                 continue
-            if e.get("type") != "assistant" or not u:
+            if not isinstance(e, dict) or e.get("type") != "assistant" or not isinstance(e.get("message"), dict):
                 continue
-            out = u.get("output_tokens") or 0
+            m, ts = e["message"], e.get("timestamp")
+            u, rid = m.get("usage"), m.get("id")
+            if not isinstance(u, dict) or not isinstance(rid, str) or not local(ts):
+                continue
+            session = f"{e.get('sessionId') or path}/{e.get('agentId') or ''}"
+            out = count(u, "output_tokens")
             if rid not in seen or out >= seen[rid][4]:
-                fresh = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
-                seen[rid] = (ts, m.get("model") or "", fresh, u.get("cache_read_input_tokens") or 0, out)
-            for b in m.get("content") or []:
+                fresh = count(u, "input_tokens") + count(u, "cache_creation_input_tokens")
+                seen[rid] = (ts, str(m.get("model") or ""), fresh, count(u, "cache_read_input_tokens"), out, session)
+            blocks = m.get("content")
+            for j, b in enumerate(blocks if isinstance(blocks, list) else []):
                 if isinstance(b, dict) and b.get("type") == "tool_use":
-                    tools[b.get("id")] = (ts, b.get("name") or "")
-    return str(path), seen, tools
+                    tools[str(b.get("id") or f"{path}:{i}:{j}")] = (ts, tool_name(b.get("name")))
+    return seen, tools
 
 
 def _codex_usage(path):
-    """token_count events carry the last request and a running total; an unchanged total is a repeat."""
-    seen, tools, model, prev = {}, {}, "", None
+    """token_count events carry the last request and a running total; an unchanged total is a repeat.
+
+    A copied log keeps the time of each event, so time and totals together tell a copy from
+    another response that happens to have the same size.
+    """
+    seen, tools, model, prev, session = {}, {}, "", None, str(path)
     with open(path, "rb") as fh:
-        for line in fh:
-            count, call = b'"token_count"' in line, b'_call"' in line[:220]
-            if not (count or call or b'"turn_context"' in line[:220]):
+        for i, line in enumerate(fh):
+            head = line[:260]
+            if not (b'"token_count"' in line or b'_call"' in head or b'"turn_context"' in head or b'"session_meta"' in head):
                 continue
             try:
                 e = json.loads(line)
-                p, ts = e["payload"], e["timestamp"]
-            except (ValueError, KeyError, TypeError):
+            except ValueError:
                 continue
-            if e.get("type") == "turn_context":
-                model = p.get("model") or model
-            elif p.get("type") in ("function_call", "custom_tool_call", "local_shell_call"):
-                tools[p.get("call_id")] = (ts, p.get("name") or "shell")
-            elif p.get("type") == "token_count" and p.get("info"):
-                total, last = p["info"].get("total_token_usage") or {}, p["info"].get("last_token_usage") or {}
-                key = (total.get("total_tokens"), total.get("input_tokens"), total.get("output_tokens"), last.get("total_tokens"))
+            p = e.get("payload") if isinstance(e, dict) else None
+            if not isinstance(p, dict):
+                continue
+            ts, kind = e.get("timestamp"), str(p.get("type") or "")
+            if e.get("type") == "session_meta":
+                if session == str(path) and p.get("id"):  # a fork lists its parent after itself
+                    session = str(p["id"])
+            elif e.get("type") == "turn_context":
+                model = str(p.get("model") or model)
+            elif not local(ts):
+                continue
+            elif kind.endswith("_call"):
+                name = p.get("name") or {"local_shell_call": "shell", "web_search_call": "WebSearch"}.get(kind)
+                tools[str(p.get("call_id") or p.get("id") or f"{path}:{i}")] = (ts, tool_name(name, p.get("namespace")))
+            elif kind == "token_count" and isinstance(p.get("info"), dict):
+                total, last = (p["info"].get(k) if isinstance(p["info"].get(k), dict) else {} for k in ("total_token_usage", "last_token_usage"))
+                key = (count(total, "total_tokens"), count(total, "input_tokens"), count(total, "output_tokens"), count(last, "total_tokens"))
                 if key != prev:
-                    cached = last.get("cached_input_tokens") or 0
-                    seen[key] = (ts, model, max(0, (last.get("input_tokens") or 0) - cached), cached, last.get("output_tokens") or 0)
+                    cached = count(last, "cached_input_tokens")
+                    seen[(ts, *key)] = (ts, model, max(0, count(last, "input_tokens") - cached), cached, count(last, "output_tokens"), session)
                 prev = key
-    return str(path), seen, tools
+    return seen, tools
 
 
-def usage_files(year):
+def usage_files():
+    # Every folder, whatever the year: a session can be resumed long after the day it started.
     codex = _env_dir("CODEX_HOME", ".codex")
     return {
-        "Claude Code": (_claude_usage, list((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "projects").rglob("*.jsonl"))),
-        # A session file sits under the day it started, so one opened in December can run into this year.
-        "Codex": (_codex_usage, [p for y in (year - 1, year) for p in (codex / "sessions" / str(y)).rglob("*.jsonl")] + list((codex / "archived_sessions").rglob("*.jsonl"))),
+        "Claude Code": (_claude_usage, sorted((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "projects").rglob("*.jsonl"))),
+        "Codex": (_codex_usage, sorted((codex / "sessions").rglob("*.jsonl")) + sorted((codex / "archived_sessions").rglob("*.jsonl"))),
     }
 
 
-def tool_name(name):
-    if name.startswith("mcp__"):
-        return "MCP"  # server names can reveal clients and projects
-    return {"Bash": "Shell", "exec_command": "Shell", "shell": "Shell", "shell_command": "Shell", "exec": "Shell", "js": "JavaScript", "apply_patch": "Edit", "MultiEdit": "Edit", "Task": "Agent", "spawn_agent": "Agent"}.get(name, name)
-
-
+# Only these names can reach a page. Anything else becomes "MCP" or "Other": a private tool can carry a client's name.
+TOOLS = {"Bash": "Shell", "bash": "Shell", "exec_command": "Shell", "shell": "Shell", "shell_command": "Shell", "exec": "Shell", "write_stdin": "Shell",
+         "js": "JavaScript", "apply_patch": "Edit", "MultiEdit": "Edit", "NotebookEdit": "Edit", "Task": "Agent", "spawn_agent": "Agent",
+         "send_message": "Agent messages", "followup_task": "Agent messages", "SendMessage": "Agent messages", "update_plan": "Plan", "TodoWrite": "Plan",
+         "view_image": "Read", "web_search": "WebSearch",
+         **{x: x for x in ("Read", "Edit", "Write", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch", "Monitor", "Artifact")}}
 IDLE = {"wait", "wait_agent", "sleep"}  # an agent waiting is not an action
 
 
+def tool_name(name, namespace=None):
+    name = str(name or "")
+    if name.startswith("mcp__") or str(namespace or "").startswith("mcp__"):
+        return "MCP"
+    return None if name in IDLE else TOOLS.get(name, "Other")
+
+
+CLAUDE = re.compile(r"claude-(?:(opus|sonnet|haiku|fable)-(\d{1,2})(?:-(\d{1,2}))?|(\d)(?:-(\d))?-(opus|sonnet|haiku))(?!\d)")
+GPT = re.compile(r"gpt-(\d+(?:\.\d+)?)((?:-(?:sol|terra|luna|astra|codex|mini|nano|max|pro|spark))*)(?![\w.])")
+FAMILY = re.compile(r"\b(gemini|glm|qwen|kimi|deepseek|grok|llama|mistral|minimax)", re.I)
+
+
 def model_name(m):
-    m = re.sub(r"-\d{8}$", "", m)
-    if m.startswith("claude-"):
-        w = m[7:].split("-")
-        return " ".join([x.capitalize() for x in w if not x.isdigit()] + [".".join(x for x in w if x.isdigit())]).strip()
-    if m.startswith("gpt-"):
-        v, *rest = m[4:].split("-")
-        return " ".join([f"GPT-{v}"] + [x.capitalize() for x in rest])
-    return m or "?"
+    """The public name of a known model. A custom name can be private, so it becomes "Other"."""
+    c, g, f = CLAUDE.search(m), GPT.search(m), FAMILY.search(m)
+    if c:
+        return f"{(c[1] or c[6]).capitalize()} " + ".".join(x for x in ((c[2], c[3]) if c[1] else (c[4], c[5])) if x)
+    if g:
+        return " ".join([f"GPT-{g[1]}"] + [x.capitalize() for x in g[2].split("-") if x])
+    return f[1].capitalize() if f else "Other"
 
 
 def _parse(job):
@@ -152,7 +193,7 @@ def _parse(job):
     try:
         return agent, fn(path)
     except OSError:  # deleted or locked while we read
-        return agent, (str(path), {}, {})
+        return agent, ({}, {})
 
 
 def _parse_all(jobs):
@@ -168,36 +209,28 @@ def _parse_all(jobs):
 
 def read_usage(year, only):
     """Merge every log file, then count each response and each tool call once."""
-    jobs = [(agent, fn, p) for agent, (fn, files) in usage_files(year).items() if agent in only for p in files]
+    jobs = [(agent, fn, p) for agent, (fn, files) in usage_files().items() if agent in only for p in files]
     if not jobs:
         return None
     print(f"Reading {len(jobs)} session logs...", file=sys.stderr)
     rows, calls = {}, {}
-    for agent, (path, seen, tools) in _parse_all(jobs):
+    for agent, (seen, tools) in _parse_all(jobs):
         for k, r in seen.items():
             old = rows.get((agent, k))
             if old is None or r[4] > old[4]:
-                rows[agent, k] = (*r, path)
+                rows[agent, k] = r
         for k, c in tools.items():
             calls.setdefault((agent, k), c)
     return summarize_usage(rows, calls, year)
-
-
-def local(ts):
-    """Local time of a log timestamp, or None when it cannot be read."""
-    try:
-        return dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", ts).replace("Z", "+00:00")).astimezone()
-    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
-        return None
 
 
 SLOT = 5  # minutes
 
 
 def summarize_usage(rows, calls, year):
-    agents, models, days, slots = {}, collections.Counter(), collections.Counter(), collections.defaultdict(set)
-    owner, sessions = {}, collections.Counter()
-    for (agent, _), (ts, model, fresh, cached, out, path) in rows.items():
+    agents, models, days, slots = {}, collections.defaultdict(collections.Counter), collections.Counter(), collections.defaultdict(set)
+    sessions = set()
+    for (agent, _), (ts, model, fresh, cached, out, session) in rows.items():
         total = fresh + cached + out
         when = local(ts)
         if not total or when is None or when.year != year:
@@ -206,18 +239,17 @@ def summarize_usage(rows, calls, year):
         a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
         a["months"][when.month - 1] += total
         a["first"] = min(a["first"], when.date().isoformat())
-        name = model_name(model)
-        models[name] += total; owner[name] = agent
+        models[model_name(model)][agent] += total
         days[when.date().isoformat()] += total
-        sessions[path] += total
-        slots[int(when.timestamp()) // (SLOT * 60)].add(path)
+        sessions.add((agent, session))
+        slots[int(when.timestamp()) // (SLOT * 60)].add((agent, session))
     if not agents:
         return None
     tools = collections.Counter()
     for (agent, _), (ts, name) in calls.items():
         when = local(ts)
-        if agent in agents and name not in IDLE and when and when.year == year:
-            tools[tool_name(name)] += 1
+        if agent in agents and name and when and when.year == year:
+            tools[name] += 1
             agents[agent]["calls"] += 1
     crowd = max(slots, key=lambda s: (len(slots[s]), s))
     for a in agents.values():
@@ -226,11 +258,11 @@ def summarize_usage(rows, calls, year):
         "agents": agents,
         "total": sum(a["total"] for a in agents.values()),
         **{k: sum(a[k] for a in agents.values()) for k in ("fresh", "cached", "out", "calls")},
-        "models": [[m, v, owner[m]] for m, v in models.most_common()],
+        "models": sorted(([m, sum(c.values()), dict(c)] for m, c in models.items()), key=lambda x: (x[0] == "Other", -x[1])),
         "tools": tools.most_common(8),
         "peak_day": list(days.most_common(1)[0]),
         "sessions": len(sessions),
-        "hours": round(sum(len(v) for v in slots.values()) * SLOT / 60),
+        "minutes": sum(len(v) for v in slots.values()) * SLOT,
         "crowd": [len(slots[crowd]), dt.datetime.fromtimestamp(crowd * SLOT * 60).date().isoformat()],
     }
 
@@ -249,10 +281,9 @@ def clean(rows, year, exclude=()):
             continue
         if not text or when.year != year or text[0] in "/!" or any(p.search(text) for p in exclude):
             continue
-        prev = last.get(session)
-        last[session] = (text, ts)
-        if prev and prev[0] == text and ts - prev[1] < 5:
+        if ts - last.get((session, text), ts - 5) < 5:
             continue
+        last[session, text] = ts
         out.append((when, text))
     return out
 
@@ -270,7 +301,7 @@ def summarize(messages):
     return {
         "messages": len(messages),
         "days": len({w.date() for w, _ in messages}),
-        "median_words": statistics.median(lengths) if lengths else 0,
+        "median_words": statistics.median(lengths) if lengths else None,
         "length_hist": hist,
         "phrases": {k: sum(1 for _, t in typed if p.search(t)) for k, p in PHRASES.items()},
         "months": [sum(1 for w, _ in messages if w.month == m) for m in range(1, 13)],
@@ -307,7 +338,18 @@ def build(data, year, usage=None):
     }
 
 
+def card_data(s):
+    """Only what the card prints: people may share the HTML too."""
+    pick = lambda d, *keys: {k: d[k] for k in keys}
+    u = s["usage"]
+    return {**pick(s, "year", "first", "span"), "total": pick(s["total"], "messages", "days", "phrases"),
+            "agents": {k: pick(a, "messages") for k, a in s["agents"].items()},
+            "usage": u and {**pick(u, "calls", "minutes"), "agents": {k: pick(a, "total", "first", "months") for k, a in u["agents"].items()}}}
+
+
 def render(template, stats, lang, name):
+    if template == "card.html":
+        stats = card_data(stats)
     font = base64.b64encode((ROOT / "web" / "bricolage.woff2").read_bytes()).decode()
     payload = json.dumps({**stats, "lang": lang, "name": name}, ensure_ascii=False).replace("<", "\\u003c")
     html = (ROOT / "web" / template).read_text(encoding="utf-8")
@@ -330,21 +372,25 @@ def screenshot(page, png, width, height, scale=2):
     chrome = find_chrome()
     if not chrome:
         return False
-    png = png.resolve()  # Chrome on Windows does not resolve a relative path against our folder
-    profile = tempfile.mkdtemp(prefix="chrome-", dir=png.parent)  # a snap Chromium cannot see /tmp
+    profile = tempfile.mkdtemp(prefix="chrome-", dir=png.resolve().parent)  # a snap Chromium cannot see /tmp
+    shot = Path(profile) / "card.png"
     try:
         cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", f"--user-data-dir={profile}",
                f"--force-device-scale-factor={scale}", f"--window-size={width},{height}", "--virtual-time-budget=4000",
-               f"--screenshot={png}", page.resolve().as_uri()]
+               f"--screenshot={shot}", page.resolve().as_uri()]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")  # Chrome refuses to start as root otherwise, as in a container
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
         except (OSError, subprocess.TimeoutExpired):
             pass
+        head = shot.read_bytes()[:24] if shot.exists() else b""
+        if head[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", head[16:24]) != (width * scale, height * scale):
+            return False
+        shutil.move(str(shot), str(png))
+        return True
     finally:
         shutil.rmtree(profile, ignore_errors=True)  # Windows may still hold a file for a moment
-    return png.exists()
 
 
 def demo(year):
@@ -365,7 +411,7 @@ def demo(year):
                 cached = int(R.randint(100_000, 2_400_000) * (1 + d / 100))
                 rows[key] = (ts, model, cached // 28, cached, cached // 240, f"{d}-{i % 6}")
                 for c in range(R.randint(1, 9)):
-                    calls[agent, f"{d}-{i}-{c}"] = (ts, R.choice(tools))
+                    calls[agent, f"{d}-{i}-{c}"] = (ts, tool_name(R.choice(tools)))
     return build({k: sorted(v) for k, v in data.items()}, year, summarize_usage(rows, calls, year))
 
 
@@ -410,7 +456,8 @@ def main(argv=None):
         u, sent = used.get(k), stats["agents"].get(k, {}).get("messages", 0)
         print(f"{k:12} {sent:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
     print(f"\nReport: {report}")
-    print(f"Card:   {png if made else str(card) + '  (install Chrome to get a PNG)'}")
+    why = "the browser could not make the PNG" if find_chrome() else "install Chrome to get a PNG"
+    print(f"Card:   {png}" if made else f"Card:   {card}  ({why})")
     if not a.no_open:
         webbrowser.open(report.resolve().as_uri())
 
