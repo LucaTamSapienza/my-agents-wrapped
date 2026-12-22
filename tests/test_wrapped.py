@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import ok_wrapped as ok
+import wrapped as ok
 
 T0 = dt.datetime(2026, 3, 1, 10).timestamp()
 
@@ -305,7 +305,7 @@ class Browser(unittest.TestCase):
         cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
                  ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
                  ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"]),
-                 ("report.html", "it", {**usage, "filled": True}, ["Circa 1,9 milioni di token", "sono una stima"])]
+                 ("report.html", "it", {**usage, "filled": True}, ["Circa 1,9 milioni di token", "sono una stima", "GPT Sol<small>6</small>"])]
         with tempfile.TemporaryDirectory() as d:
             for i, (page, lang, u, wanted) in enumerate(cases):
                 path = Path(d) / f"{i}.html"

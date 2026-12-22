@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ok-wrapped: your year with coding agents, from the logs already on this computer.
+"""my-agents-wrapped: your year with coding agents, from the logs already on this computer.
 
 Reads what Claude Code, Codex and Grok keep locally: tokens, models, tool calls and
 prompt history. Writes a report and a shareable card. Standard library only, no network.
@@ -331,7 +331,7 @@ def summarize_usage(rows, calls, year):
 
 
 def fill_missing_months(usage, year, prompts):
-    """Add to `usage` what Claude Code did before its oldest log. Returns True if something was added.
+    """Add to `usage` what Claude Code did before its oldest log. Returns the date of that log if something was added.
 
     Claude Code deletes old sessions but keeps a summary by model. The summary seems to add up repeated log lines, which
     about doubled the totals where both could be compared, so the truth is between half of it and all of it: we take
@@ -392,7 +392,7 @@ def fill_missing_months(usage, year, prompts):
     bill["total"], bill["uncached"] = round(sum(items.values()), 2), round(bill["uncached"], 2)
     usage["bill"] = bill if bill["priced"] else None
     usage["models"] = sorted(models.values(), key=lambda x: (x[0] == "Other", -x[1]))
-    return True
+    return first
 
 
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
@@ -587,6 +587,8 @@ def main(argv=None):
     for k in {**stats["agents"], **used}:
         u, sent = used.get(k), stats["agents"].get(k, {}).get("messages", 0)
         print(f"{k:12} {sent:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
+    if used and stats["usage"].get("filled"):
+        print(f"\nClaude Code tokens and costs before {stats['usage']['filled']} are an estimate, from the summary Claude Code keeps. The rest is counted from the logs.")
     print(f"\nReport: {report}")
     why = "the browser could not make the PNG" if find_chrome() else "install Chrome to get a PNG"
     print(f"Card:   {png}" if made else f"Card:   {card}  ({why})")

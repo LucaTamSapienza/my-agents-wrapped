@@ -1,4 +1,4 @@
-<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8"><title>ok-wrapped card</title><style>/*{{BASE}}*/
+<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8"><title>my-agents-wrapped card</title><style>/*{{BASE}}*/
 /* 4:5 poster: header, the number made of its own units, its key, four facts, one human line */
 html,body{width:1080px;height:1350px;overflow:hidden}
 body{background:var(--blue);color:var(--on);padding:60px 68px 54px;display:flex;flex-direction:column}
@@ -11,7 +11,7 @@ dl{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:34px 60px}
 dl div{display:flex;flex-direction:column-reverse}dd{font-size:76px;font-weight:800;letter-spacing:-.045em;line-height:1}dd small{font-size:.5em;letter-spacing:-.02em}
 dt{font-size:27px;color:var(--on-soft);margin-top:8px;font-weight:500}
 footer{margin-top:44px;font-size:27px;font-weight:600;display:flex;justify-content:space-between}footer span+span{color:var(--on-soft);font-weight:500}
-</style></head><body><header><span id="who"></span><span>ok-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="level"></span><span id="end"></span></footer>
+</style></head><body><header><span id="who"></span><span>my-agents-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="level"></span><span id="end"></span></footer>
 <script>const D="{{DATA}}";/*{{SHARED}}*/
 const q=i=>document.getElementById(i),name=D.name.replace(/[&<>]/g,"");
 q("who").textContent=name?t(`${name} and the agents, ${D.year}`,`${name} e gli agenti, ${D.year}`):t(`Me and my agents, ${D.year}`,`Io e i miei agenti, ${D.year}`);

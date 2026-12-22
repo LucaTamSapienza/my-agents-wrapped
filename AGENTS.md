@@ -1,4 +1,4 @@
-# ok-wrapped: agent instructions
+# my-agents-wrapped: agent instructions
 
 ## Context
 

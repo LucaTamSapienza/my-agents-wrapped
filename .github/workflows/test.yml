@@ -21,5 +21,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover tests
       # The runners ship Chrome: this checks the whole path, PNG included.
-      - run: python ok_wrapped.py --demo --no-open --out out
+      - run: python wrapped.py --demo --no-open --out out
       - run: python -c "import os; assert os.path.getsize('out/card.png') > 50000"

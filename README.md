@@ -1,4 +1,4 @@
-# ok-wrapped
+# my-agents-wrapped
 
 Your year with coding agents, from the logs already on your computer: tokens, models, actions, hours of agent work, and how you talk to them.
 
@@ -15,24 +15,24 @@ The numbers in this picture are invented (`--demo`).
 
 **Ask your agent.** Paste this into Claude Code or Codex:
 
-> Clone https://github.com/LucaTamSapienza/ok-wrapped, run it on my logs and show me my card.
+> Clone https://github.com/LucaTamSapienza/my-agents-wrapped, run it on my logs and show me my card.
 
 **Or install the Claude Code plugin.** In your terminal:
 
 ```bash
-claude plugin marketplace add LucaTamSapienza/ok-wrapped
-claude plugin install ok-wrapped@ok-wrapped
+claude plugin marketplace add LucaTamSapienza/my-agents-wrapped
+claude plugin install my-agents-wrapped@my-agents-wrapped
 ```
 
-Then open Claude Code and type `/ok-wrapped:wrapped`, or just ask for your wrapped. The files go to `~/ok-wrapped`.
+Then open Claude Code and type `/my-agents-wrapped:wrapped`, or just ask for your wrapped. The files go to `~/my-agents-wrapped`.
 
 **Or run it yourself.** Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
 
 ```bash
-git clone https://github.com/LucaTamSapienza/ok-wrapped
-cd ok-wrapped
-python3 ok_wrapped.py --name Ada            # English
-python3 ok_wrapped.py --name Ada --lang it  # Italian
+git clone https://github.com/LucaTamSapienza/my-agents-wrapped
+cd my-agents-wrapped
+python3 wrapped.py --name Ada            # English
+python3 wrapped.py --name Ada --lang it  # Italian
 ```
 
 On Windows use `py` instead of `python3`. If your agents run inside WSL, run it inside WSL too: that is where their logs are (for the PNG, WSL needs a Linux browser).
