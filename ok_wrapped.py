@@ -79,6 +79,38 @@ def read_grok():
                 yield when.timestamp(), r.get("session_id"), r.get("prompt")
 
 
+# US dollars per million tokens, standard API list prices read on 22 December 2026: input, cache read, output.
+# https://platform.claude.com/docs/en/about-claude/pricing and https://developers.openai.com/api/docs/pricing
+PRICES = {
+    "Fable 5.2": (8, .2, 40), "Fable 5.1": (10, .25, 50), "Fable 5": (10, 1, 50),
+    "Opus 5.6": (4, .2, 20), "Opus 5.5": (4, .2, 20), **dict.fromkeys(("Opus 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Opus 4.5"), (5, .5, 25)),
+    "Opus 4.1": (15, 1.5, 75), "Opus 4": (15, 1.5, 75),
+    "Sonnet 5.6": (2, .1, 10), "Sonnet 5.5": (2, .1, 10), "Sonnet 5": (2, .2, 10), **dict.fromkeys(("Sonnet 4.6", "Sonnet 4.5", "Sonnet 4"), (3, .3, 15)),
+    "Haiku 5.5": (.1, .01, .5), "Haiku 4.5": (1, .1, 5),
+    "GPT-6.3 Astra": (8, .4, 40), "GPT-6.2 Astra": (8, .4, 40), "GPT-6 Astra": (10, 1, 50),
+    "GPT-6.2 Sol": (2, .1, 10), "GPT-6.1 Sol": (2, .1, 10), "GPT-6 Sol": (2, .2, 10), "GPT-5.6 Sol": (5, .5, 30),
+    "GPT-6.1 Terra": (1, .05, 5), "GPT-5.6 Terra": (2, .2, 12), "GPT-6 Luna": (.1, .01, .5), "GPT-5.6 Luna": (.2, .02, 1.2),
+    "GPT-5.5": (5, .5, 30), "GPT-5.4": (2.5, .25, 15), "GPT-5.4 Mini": (.75, .075, 4.5), "GPT-5.4 Nano": (.2, .02, 1.25),
+    "GPT-5.3 Codex": (1.75, .175, 14), "GPT-5.2": (1.75, .175, 14), "GPT-5.1": (1.25, .125, 10),
+}
+LONG = re.compile(r"GPT-(?:6|5\.[456])(?!.*(?:Mini|Nano))")  # above 272,000 input tokens: input twice, output one and a half times
+
+
+def list_price(model, plain, cached, out, short_write=0, long_write=0):
+    """(dollars, dollars if nothing had come from cache), or None for a model without a public price."""
+    name = model_name(model)
+    if name not in PRICES:
+        return None
+    p_in, p_cached, p_out = PRICES[name]
+    prompt = plain + cached + short_write + long_write
+    if name == "Haiku 5.5" and prompt > 100_000:
+        p_in, p_cached, p_out = p_in * 5, p_cached * 5, p_out * 5
+    elif LONG.match(name) and prompt > 272_000:
+        p_in, p_cached, p_out = p_in * 2, p_cached * 2, p_out * 1.5
+    fresh = plain * p_in + short_write * p_in * 1.25 + long_write * p_in * 2
+    return (fresh + cached * p_cached + out * p_out) / 1e6, (prompt * p_in + out * p_out) / 1e6
+
+
 def size(row):
     """The fuller of two copies of a response: more output first, then more of everything."""
     return row[4], row[2] + row[3]
@@ -103,7 +135,10 @@ def _claude_usage(path):
                 continue
             session = f"{e.get('sessionId') or path}/{e.get('agentId') or ''}"
             fresh = count(u, "input_tokens") + count(u, "cache_creation_input_tokens")
-            row = (ts, str(m.get("model") or ""), fresh, count(u, "cache_read_input_tokens"), count(u, "output_tokens"), session)
+            model, cached, out = str(m.get("model") or ""), count(u, "cache_read_input_tokens"), count(u, "output_tokens")
+            hour = min(count(u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}, "ephemeral_1h_input_tokens"), count(u, "cache_creation_input_tokens"))
+            usd = list_price(model, count(u, "input_tokens"), cached, out, count(u, "cache_creation_input_tokens") - hour, hour)
+            row = (ts, model, fresh, cached, out, session, usd)
             if rid not in seen or size(row) >= size(seen[rid]):
                 seen[rid] = row
             blocks = m.get("content")
@@ -156,7 +191,9 @@ def _codex_usage(path):
                 if key != prev:
                     # In a fork, whatever is older than the fork itself belongs to its parent.
                     owner = str(parent) if parent and born and local(ts) < born else session
-                    seen[(ts, *key, read, out)] = (ts, model, max(0, read - cached), cached, out, owner)
+                    fresh, write = max(0, read - cached), count(last, "cache_write_input_tokens")
+                    usd = list_price(model, max(0, fresh - write), cached, out, min(write, fresh))
+                    seen[(ts, *key, read, out)] = (ts, model, fresh, cached, out, owner, usd)
                 prev = key
     return seen, tools
 
@@ -243,7 +280,8 @@ SLOT = 5  # minutes
 def summarize_usage(rows, calls, year):
     agents, models, days, slots = {}, collections.defaultdict(collections.Counter), collections.Counter(), collections.defaultdict(set)
     sessions, distinct = set(), set()
-    for (agent, _), (ts, model, fresh, cached, out, session) in rows.items():
+    bill, uncached, priced = collections.Counter(), 0, 0
+    for (agent, _), (ts, model, fresh, cached, out, session, usd) in rows.items():
         total = fresh + cached + out
         when = local(ts)
         if not total or when is None or when.year != year:
@@ -254,6 +292,10 @@ def summarize_usage(rows, calls, year):
         a["first"] = min(a["first"], when.date().isoformat())
         name = model_name(model)
         models[name][agent] += total
+        if usd:
+            bill[name] += usd[0]
+            uncached += usd[1]
+            priced += total
         distinct.add(name if re.search(r"\d", name) else model)  # private names are counted, never exported
         days[when.date().isoformat()] += total
         sessions.add((agent, session))
@@ -274,6 +316,7 @@ def summarize_usage(rows, calls, year):
         "total": sum(a["total"] for a in agents.values()),
         **{k: sum(a[k] for a in agents.values()) for k in ("fresh", "cached", "out", "calls")},
         "models": sorted(([m, sum(c.values()), dict(c)] for m, c in models.items()), key=lambda x: (x[0] == "Other", -x[1])),
+        "bill": {"items": [[m, round(v, 2)] for m, v in bill.most_common()], "total": round(sum(bill.values()), 2), "uncached": round(uncached, 2), "priced": priced} if priced else None,
         "model_count": len(distinct),
         "tools": tools.most_common(8),
         "peak_day": list(days.most_common(1)[0]),
@@ -426,7 +469,7 @@ def demo(year):
                 data[agent].append((at, R.choice(words)))
                 key, ts = (agent, f"{d}-{i}"), at.astimezone().isoformat()
                 cached = int(R.randint(100_000, 2_400_000) * (1 + d / 100))
-                rows[key] = (ts, model, cached // 28, cached, cached // 240, f"{d}-{i % 6}")
+                rows[key] = (ts, model, cached // 28, cached, cached // 240, f"{d}-{i % 6}", list_price(model, cached // 28, cached, cached // 240))
                 for c in range(R.randint(1, 9)):
                     calls[agent, f"{d}-{i}-{c}"] = (ts, tool_name(R.choice(tools)))
     return build({k: sorted(v) for k, v in data.items()}, year, summarize_usage(rows, calls, year))

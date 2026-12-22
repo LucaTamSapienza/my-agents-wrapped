@@ -17,6 +17,7 @@ const big = x => {
 const bigs = x => big(x).join(" ").trim();
 /* "9,7 miliardi di token", but "500 token" and "31,3 mila token" */
 const unit = x => [big(x)[1], L === "it" && x >= 999500 ? "di" : "", t(x === 1 ? "token" : "tokens", "token")].filter(Boolean).join(" "), tok = x => `${big(x)[0]} ${unit(x)}`;
+const usd = x => L === "it" ? `${x < 10 ? x.toLocaleString("it-IT", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : n(x)} $` : `$${x < 10 ? x.toFixed(2) : n(x)}`;
 const work = m => m < 60 ? [n(m), t("minutes", "minuti")] : [n(m / 60), Math.round(m / 60) === 1 ? t("hour", "ora") : t("hours", "ore")];
 // The poster number: tokens, or messages when an agent keeps no token log. Each dot is a round amount.
 const PARTS = Object.entries(U ? U.agents : D.agents).map(([k, a]) => [k, U ? a.total : a.messages]);
@@ -30,7 +31,7 @@ const UNIT = U ? unit(HERO) : [big(HERO)[1], HERO === 1 ? t("message", "messaggi
 const AVERAGE = 1313604995996 / 40;
 const SOURCE = "https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026";
 const FROM = [0, 1e8, 5e8, 1e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11];
-const LEVELS = ["Solo", "Duo", "Trio", t("Quartet", "Quartetto"), t("Quintet", "Quintetto"), t("Sextet", "Sestetto"), "Band", "Big band", "Orchestra", t("Philharmonic", "Filarmonica")];
+const LEVELS = ["Solo", "Duo", "Trio", "Quartet", "Quintet", "Sextet", "Band", "Big band", "Orchestra", "Philharmonic"];
 const longM = i => new Date(2024, i, 15).toLocaleDateString(L === "it" ? "it-IT" : "en-US", {month: "long"});
 const levelOf = x => FROM.filter(y => x >= y).length, LV = levelOf(HERO); // 1 to 10
 const hour = h => L === "it" ? `${h}:00` : `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;

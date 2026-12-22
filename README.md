@@ -4,7 +4,7 @@ Your year with coding agents, from the logs already on your computer: tokens, mo
 
 It reads **Claude Code**, **Codex** and **Grok** (the terminal app, messages only) and makes:
 
-- `report.html`, a page with all the charts and your level from 1 to 10;
+- `report.html`, a page with all the charts, your level from 1 to 10, and what it would have cost at API prices;
 - `card.png`, a 4:5 card to share, with your token count written in dots.
 
 <img src="docs/card.png" width="420" alt="Example card with invented numbers: 18.5 billion tokens, level 6, Sextet">
@@ -60,9 +60,10 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 
 ## How it counts
 
-- **Tokens** are input, cache and output together. Most of them are context read again from cache before every step; the report shows the split.
+- **Tokens** are input, cache and output together. Most of them are context read again from cache before every step; the receipt shows what that saves.
 - **Each response counts once.** Claude Code writes a response on several log lines and repeats its full usage on each: adding up the lines about doubled the total in the logs this was built on.
 - **Copied and forked logs count once**, even when a file is in two folders. A session is one conversation, or one subagent.
+- **The receipt** prices every response at the standard list prices of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing), read on 22 December 2026: input, cache writes, cache reads, output, and the higher rates for long prompts. It is not what you paid: subscriptions, fast modes, discounts and older prices are not considered. Models without a public price are left out and the page says how many tokens that is.
 - **Actions** are tool calls, each counted once. Waiting tools are left out. An agent with no token log shows no actions.
 - **Agent hours** are five-minute windows with at least one response, added up over all sessions. They are an estimate of activity, not billing.
 - **Messages** come from the prompt history. Slash and shell commands are left out, and so is the same text sent twice within five seconds in one session. Word counts are messages that contain a word (Italian and English) and skip messages over 1,500 characters, which are usually pastes.

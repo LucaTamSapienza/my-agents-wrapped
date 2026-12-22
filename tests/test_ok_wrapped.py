@@ -62,7 +62,8 @@ class Output(unittest.TestCase):
         s = ok.demo(2026)
         for page in ("card.html", "report.html"):
             page_html = ok.render(page, s, "en", "")
-            self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", page_html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"})
+            self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", page_html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"} | (
+                {"https://platform.claude.com/docs/en/about-claude/pricing", "https://developers.openai.com/api/docs/pricing"} if page == "report.html" else set()))
             self.assertIsNone(re.search(r"<(?:script|img|iframe|link)[^>]+(?:src|href)=|url\((?!data:)|\bfetch\(|XMLHttpRequest|sendBeacon", page_html))
         self.assertIn("default-src 'none'", ok.render("report.html", s, "en", ""))
 
@@ -124,7 +125,7 @@ class Usage(unittest.TestCase):
         self.assertEqual(u["models"][0][0], "GPT-6.2 Sol")
 
     def test_unreadable_timestamps_are_skipped(self):
-        good = ("2026-06-01T10:00:00.123456789Z", "gpt-5", 1, 1, 1, "f")
+        good = ("2026-06-01T10:00:00.123456789Z", "gpt-5", 1, 1, 1, "f", None)
         u = ok.summarize_usage({("Codex", 1): good, ("Codex", 2): ("soon", *good[1:]), ("Codex", 3): (None, *good[1:])}, {("Codex", 1): ("?", "Shell")}, 2026)
         self.assertEqual((u["total"], u["calls"]), (3, 0))
 
@@ -181,6 +182,16 @@ class Usage(unittest.TestCase):
             self.assertNotIn("CANARY", ok.render(page, s, "en", ""))
         self.assertNotIn("calendar\":", ok.render("card.html", s, "en", ""))
 
+    def test_list_prices(self):
+        M = 10 ** 6
+        self.assertEqual(ok.list_price("claude-opus-5-6", M, M, M, M, M), (4 + .2 + 20 + 5 + 8, 16 + 20))
+        self.assertAlmostEqual(ok.list_price("gpt-6.2-sol", 72_000, 200_000, 1000)[0], .144 + .02 + .01)
+        self.assertAlmostEqual(ok.list_price("gpt-6.2-sol", 72_001, 200_000, 1000)[0], .288004 + .04 + .015)
+        self.assertAlmostEqual(ok.list_price("claude-haiku-5-5", 100_001, 0, 0)[0], .0500005)
+        self.assertIsNone(ok.list_price("gpt-5-codex", 1, 1, 1))
+        u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
+        self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
+
     def test_model_names(self):
         for raw, name in {"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-20260601": "Sonnet 5", "claude-3-5-sonnet-20241022": "Sonnet 3.5", "us.anthropic.claude-opus-4-1-20250805-v1:0": "Opus 4.1",
                           "claude-fable-5-2[1m]": "Fable 5.2", "gpt-6.3-astra": "GPT-6.3 Astra", "gpt-5-codex": "GPT-5 Codex", "gpt-5-acme": "GPT-5", "gpt-1234567890123456789-acme": "Other", "acme/qwen3": "Qwen", "": "Other"}.items():
@@ -210,7 +221,7 @@ class Usage(unittest.TestCase):
         self.assertEqual(seen["m"][2], 100)
 
     def test_private_models_are_counted_but_not_named(self):
-        u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, 10, 0, 0, "s") for i, m in enumerate(("acme-a", "acme-b", "gpt-6-sol"))}, {}, 2026)
+        u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, 10, 0, 0, "s", None) for i, m in enumerate(("acme-a", "acme-b", "gpt-6-sol"))}, {}, 2026)
         self.assertEqual((u["model_count"], [m[0] for m in u["models"]]), (3, ["GPT-6 Sol", "Other"]))
 
     def test_calls_without_an_id_are_all_counted(self):
@@ -231,12 +242,12 @@ class Usage(unittest.TestCase):
         self.assertEqual([r[0] for r in seen.values()], ["2026-12-01T10:00:00Z"])
 
     def test_model_used_by_two_agents_keeps_both(self):
-        u = ok.summarize_usage({(a, 1): ("2026-06-01T10:00:00Z", "gpt-6-sol", n, 0, 0, "s") for a, n in (("Claude Code", 15), ("Codex", 30))}, {}, 2026)
+        u = ok.summarize_usage({(a, 1): ("2026-06-01T10:00:00Z", "gpt-6-sol", n, 0, 0, "s", None) for a, n in (("Claude Code", 15), ("Codex", 30))}, {}, 2026)
         self.assertEqual(u["models"], [["GPT-6 Sol", 45, {"Claude Code": 15, "Codex": 30}]])
         self.assertEqual(u["sessions"], 2)
 
     def test_other_years_left_out(self):
-        self.assertIsNone(ok.summarize_usage({("Codex", 1): ("2025-06-01T10:00:00Z", "gpt-5", 1, 1, 1, "f")}, {}, 2026))
+        self.assertIsNone(ok.summarize_usage({("Codex", 1): ("2025-06-01T10:00:00Z", "gpt-5", 1, 1, 1, "f", None)}, {}, 2026))
 
 
 class Browser(unittest.TestCase):
@@ -258,7 +269,7 @@ class Browser(unittest.TestCase):
     @unittest.skipUnless(ok.find_chrome() and os.name == "posix", "needs a browser that prints the page")
     def test_small_numbers_read_well(self):
         night = [(dt.datetime(2026, 12, 8, 1, 35), "hello")]
-        usage = ok.summarize_usage({("Claude Code", 1): ("2026-12-08T10:00:00Z", "claude-opus-5-6", 1000001, 0, 0, "s"), ("Codex", 1): ("2026-12-08T10:00:00Z", "gpt-6-sol", 900000, 0, 0, "s")}, {}, 2026)
+        usage = ok.summarize_usage({("Claude Code", 1): ("2026-12-08T10:00:00Z", "claude-opus-5-6", 1000001, 0, 0, "s", None), ("Codex", 1): ("2026-12-08T10:00:00Z", "gpt-6-sol", 900000, 0, 0, "s", None)}, {}, 2026)
         cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
                  ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
                  ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"])]
