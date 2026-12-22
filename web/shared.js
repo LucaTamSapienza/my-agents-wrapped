@@ -32,6 +32,11 @@ const UNIT = U ? unit(HERO) : [big(HERO)[1], HERO === 1 ? t("message", "messaggi
 const AVERAGE = 1313604995996 / 40;
 const SOURCE = "https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026";
 const FROM = [0, 1e8, 5e8, 1e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11];
+/* An estimate says "about". Missing months say "at least", also when the estimate is too small to matter. */
+const GAPS = U?.gaps || [], LOW = GAPS.length > 0 && (U.estimated || 0) < HERO * .01, EST = !!U?.estimated && !LOW;
+const NOTE = U ? [LOW ? t("At least: some months are incomplete.", "Almeno: alcuni mesi sono incompleti.") : "", EST ? t(`${bigs(U.estimated)} of these are an estimate.`, `Di questi, ${bigs(U.estimated)} sono una stima.`) : "",
+  EST && GAPS.length ? t("Some months are missing.", "Mancano i dati di alcuni mesi.") : ""].filter(Boolean).join(" ") : "";
+const FROM_LOGS = EST || LOW ? t(", from the logs", ", dai log") : "";
 const LEVELS = ["Solo", "Duo", "Trio", "Quartet", "Quintet", "Sextet", "Band", "Big band", "Orchestra", "Philharmonic"];
 const longM = i => new Date(2024, i, 15).toLocaleDateString(L === "it" ? "it-IT" : "en-US", {month: "long"});
 const levelOf = x => FROM.filter(y => x >= y).length, LV = levelOf(HERO); // 1 to 10

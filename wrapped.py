@@ -26,11 +26,11 @@ PHRASES = {k: re.compile(v, re.I) for k, v in PHRASES.items()}
 
 def _jsonl(path):
     try:
-        with open(path, encoding="utf-8", errors="ignore") as fh:
+        with open(path, encoding="utf-8-sig", errors="ignore") as fh:
             for line in fh:
                 try:
                     row = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(row, dict):
                     yield row
@@ -59,13 +59,13 @@ def count(d, key):
 
 def read_claude():
     for r in _jsonl(_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "history.jsonl"):
-        if isinstance(r.get("timestamp"), (int, float)):
+        if isinstance(r.get("timestamp"), (int, float)) and abs(r["timestamp"]) < 1e15:
             yield r["timestamp"] / 1000, r.get("sessionId"), r.get("display")
 
 
 def read_codex():
     for r in _jsonl(_env_dir("CODEX_HOME", ".codex") / "history.jsonl"):
-        if isinstance(r.get("ts"), (int, float)):
+        if isinstance(r.get("ts"), (int, float)) and abs(r["ts"]) < 1e12:
             yield r["ts"], r.get("session_id"), r.get("text")
 
 
@@ -206,8 +206,8 @@ def usage_files():
     # Every folder, whatever the year: a session can be resumed long after the day it started.
     codex = _env_dir("CODEX_HOME", ".codex")
     return {
-        "Claude Code": (_claude_usage, sorted((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "projects").rglob("*.jsonl"))),
-        "Codex": (_codex_usage, sorted((codex / "sessions").rglob("*.jsonl")) + sorted((codex / "archived_sessions").rglob("*.jsonl"))),
+        "Claude Code": (_claude_usage, lambda: sorted((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "projects").rglob("*.jsonl"))),
+        "Codex": (_codex_usage, lambda: sorted((codex / "sessions").rglob("*.jsonl")) + sorted((codex / "archived_sessions").rglob("*.jsonl"))),
     }
 
 
@@ -263,7 +263,7 @@ def _parse_all(jobs):
 
 def read_usage(year, only):
     """Merge every log file, then count each response and each tool call once."""
-    jobs = [(agent, fn, p) for agent, (fn, files) in usage_files().items() if agent in only for p in files]
+    jobs = [(agent, fn, p) for agent, (fn, files) in usage_files().items() if agent in only for p in files()]
     if not jobs:
         return None
     print(f"Reading {len(jobs)} session logs...", file=sys.stderr)
@@ -290,9 +290,10 @@ def summarize_usage(rows, calls, year):
         when = local(ts)
         if not total or when is None or when.year != year:
             continue
-        a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0})
+        a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0, "days": collections.Counter()})
         a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
         a["months"][when.month - 1] += total
+        a["days"][when.date().isoformat()] += total
         a["first"] = min(a["first"], when.date().isoformat())
         name = model_name(model)
         models[name][agent] += total
@@ -330,59 +331,136 @@ def summarize_usage(rows, calls, year):
     }
 
 
-def fill_missing_months(usage, year, prompts):
-    """Add to `usage` what Claude Code did before its oldest log. Returns the date of that log if something was added.
-
-    Claude Code deletes old sessions but keeps a summary by model. The summary seems to add up repeated log lines, which
-    about doubled the totals where both could be compared, so the truth is between half of it and all of it: we take
-    the middle. The days come from the prompt history, which is never deleted. This is an estimate, not a count.
-    """
-    claude = usage["agents"].get("Claude Code")
-    if not claude:
-        return False
-    first = claude["first"]
+def day_of(x):
+    """An ISO date, or None. The files we read may be from any version, or damaged."""
     try:
-        s = json.loads((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "stats-cache.json").read_text(encoding="utf-8"))
-        before, every, days = collections.Counter(), collections.Counter(), collections.Counter()
-        for day in s.get("dailyModelTokens") or []:
-            for m, v in day["tokensByModel"].items():
-                every[m] += v
-                if f"{year}-01-01" <= day["date"] < first:
-                    before[m] += v
-                    days[day["date"]] += v
-        start = max(str(s.get("firstSessionDate"))[:10], f"{year}-01-01")
-        dt.date.fromisoformat(start)
-        # Models older than the daily list count only when the whole summary falls in the missing period.
-        whole = str(s.get("firstSessionDate"))[:4] == str(year) and str(s.get("lastComputedDate")) <= first
-        found = collections.defaultdict(lambda: [0, 0, 0, 0])  # fresh input, cache writes, cache reads, output
-        for m, u in (s.get("modelUsage") or {}).items():
-            share = .75 * (before[m] / every[m] if every[m] else float(whole))
-            for i, k in enumerate(("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")):
-                found[model_name(m)][i] += round(share * count(u, k))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
-    added = sum(map(sum, found.values()))
-    if not added or start >= first:
-        return False
-    typed = collections.Counter(w.date().isoformat() for w, _ in prompts if start <= w.date().isoformat() < first)
-    weights = typed or days or {start: 1}
-    for day, w in weights.items():
-        claude["months"][int(day[5:7]) - 1] += added * w / sum(weights.values())
-    claude["months"] = [round(x) for x in claude["months"]]
-    claude["first"] = start
+        return dt.date.fromisoformat(str(x)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _json(path):
+    try:
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def read_summary(year):
+    """What Claude Code's own summary says, by model and by day. Its totals are reported as they are, never added to the logs."""
+    s = _json(_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "stats-cache.json")
+    rows = lambda k: [(day_of(r.get("date")), r) for r in s.get(k) or [] if isinstance(r, dict)] if isinstance(s.get(k), list) else []
+    active = {d for d, r in rows("dailyActivity") if d and d[:4] == str(year)}
+    daily, other = collections.Counter(), collections.Counter()
+    for d, r in rows("dailyModelTokens"):
+        if d and isinstance(r.get("tokensByModel"), dict):
+            (daily if d[:4] == str(year) else other)[d] += sum(count(r["tokensByModel"], m) for m in r["tokensByModel"])
+    models = s.get("modelUsage") if isinstance(s.get("modelUsage"), dict) else {}
+    keys = {"input": "inputTokens", "cache_write": "cacheCreationInputTokens", "cache_read": "cacheReadInputTokens", "output": "outputTokens"}
+    models = [{"model": m, **{k: count(u, v) for k, v in keys.items()}} for m, u in models.items() if isinstance(u, dict)]
+    return {"first": day_of(s.get("firstSessionDate")), "last": day_of(s.get("lastComputedDate")), "active": active, "daily": daily, "other_years": sum(other.values()), "models": models}
+
+
+def coverage(usage, typed, summary, year, only, today=None):
+    """For each agent and month: tokens in the logs, days of work we know of, and how many of those days have no log.
+
+    An old log does not prove that everything after it is there: Claude Code deletes a session `cleanupPeriodDays` after
+    its last use, so one resumed session can keep a single line of a month whose other sessions are gone.
+    """
+    keep = _json(_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "settings.json").get("cleanupPeriodDays")
+    keep = keep if isinstance(keep, int) and not isinstance(keep, bool) and 0 < keep < 10 ** 5 else 30
+    kept_from = ((today or dt.date.today()) - dt.timedelta(keep)).isoformat()
+    out = {}
+    for agent in sorted({"Claude Code", "Codex"} & set(only)):
+        logs = usage["agents"].get(agent, {}).get("days", {}) if usage else {}
+        sent = collections.Counter(w.date().isoformat() for w, _ in typed.get(agent, []))
+        told = summary["active"] | set(summary["daily"]) if agent == "Claude Code" else set()
+        worked = set(sent) | told | set(logs)
+        months = []
+        for m in range(1, 13):
+            inside = lambda days: sorted(d for d in days if d[:7] == f"{year}-{m:02}")
+            known, logged = inside(worked), inside(logs)
+            lost = [d for d in known if d not in logs]
+            maybe = [d for d in known if d < kept_from] if agent == "Claude Code" else []
+            row = {"month": f"{year}-{m:02}", "tokens_in_logs": sum(logs[d] for d in logged), "days_with_logs": len(logged), "days_worked": len(known),
+                   "days_worked_without_logs": len(lost), "messages": sum(sent[d] for d in known), "messages_on_days_without_logs": sum(sent[d] for d in lost)}
+            if agent == "Claude Code":
+                row.update(days_before_log_cleanup=len(maybe), summary_tokens=sum(summary["daily"][d] for d in known),
+                           summary_tokens_on_days_with_logs=sum(summary["daily"][d] for d in logged),
+                           tokens_in_logs_on_those_days=sum(logs[d] for d in logged if summary["daily"][d]), days_in_summary=len(inside(told)),
+                           messages_on_days_in_summary=sum(sent[d] for d in inside(told)), days_with_neither=sum(d not in told for d in lost))
+            row["complete"] = not maybe and len(lost) <= .2 * len(known)
+            if known or logged:
+                months.append(row)
+        if months:
+            out[agent] = months
+    return out, kept_from
+
+
+def facts(usage, cover, kept_from, summary, year):
+    """Dates and counts for the agent that runs this tool: no prompt, no project name."""
+    known = {**{k: summary[k] for k in ("first", "last")}, "daily_tokens_in_other_years": summary["other_years"], "tokens_by_model_since_first": [{**m, "model": model_name(m["model"])} for m in summary["models"]]}
+    return {
+        "year": year, "claude_logs_deleted_if_idle_before": kept_from, "claude_summary": known if summary["models"] or summary["daily"] else None,
+        "agents": {k: {"tokens_in_logs": {x: a.get(y, 0) for x, y in (("total", "total"), ("input_and_cache_write", "fresh"), ("cache_read", "cached"), ("output", "out"))}, "months": m}
+                   for k, m in cover.items() for a in [(usage["agents"].get(k) if usage else None) or {}]},
+        "models_in_logs": [[m, by] for m, _, by in usage["models"]] if usage else [],
+    }
+
+
+class BadEstimate(ValueError):
+    pass
+
+
+KINDS = ("input", "cache_write", "cache_read", "output")
+
+
+def add_estimate(usage, est, cover, summary):
+    """Add the tokens an agent estimated for months the logs do not cover. The logs are never changed.
+
+    Only for a month with incomplete logs and days in Claude Code's summary, and never more than the summary itself:
+    guessing from the number of messages gave results billions apart on the same data.
+    """
+    rows = est.get("months") if isinstance(est, dict) else None
+    if not isinstance(rows, list) or not rows or not isinstance(est.get("method"), str) or not est["method"].strip():
+        raise BadEstimate('it needs "method", a sentence, and "months", a list')
+    partial = est.get("partial", [])
+    if not isinstance(partial, list) or not all(isinstance(x, str) for x in partial):
+        raise BadEstimate('"partial" must be a list of months')
+    if not usage:
+        raise BadEstimate("there are no logs to add it to")
+    good = []
+    for i, r in enumerate(rows, 1):
+        if not isinstance(r, dict) or str(r.get("agent")) not in cover:
+            raise BadEstimate(f"row {i}: unknown agent, use one of {', '.join(cover)}")
+        month = next((m for m in cover[r["agent"]] if m["month"] == r.get("month")), None)
+        if not month or month["complete"] or not month.get("days_in_summary"):
+            raise BadEstimate(f"row {i}: {r.get('month')} has complete logs, or no day in the summary")
+        if any(k not in r or isinstance(r[k], bool) or not isinstance(r[k], (int, float)) or not 0 <= r[k] < 1e13 for k in KINDS):
+            raise BadEstimate(f"row {i}: {', '.join(KINDS)} must all be numbers of tokens")
+        good.append((r["agent"], int(month["month"][5:]), model_name(str(r.get("model") or "")), [round(r[k]) for k in KINDS]))
+    said = max(sum(m[k] for m in summary["models"] for k in KINDS), sum(summary["daily"].values()))
+    if sum(sum(x[3]) for x in good) > said:
+        raise BadEstimate(f"it is more than the whole summary, {said} tokens")
     models = {m: [m, total, by] for m, total, by in usage["models"]}
     bill = usage["bill"] or {"items": [], "total": 0, "uncached": 0, "priced": 0}
-    items = collections.Counter(dict(bill["items"]))
-    for name, (plain, write, read, out) in found.items():
+    items, added = collections.Counter(dict(bill["items"])), 0
+    for agent, month, name, (plain, write, read, out) in good:
         total = plain + write + read + out
         if not total:
             continue
-        for a in (usage, claude):
-            a["fresh"] += plain + write; a["cached"] += read; a["out"] += out; a["total"] += total
+        first = next(m["month"] for m in cover[agent]) + "-01"
+        a = usage["agents"].setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": first, "calls": 0, "days": {}, "total": 0})
+        for x in (usage, a):
+            x["fresh"] += plain + write; x["cached"] += read; x["out"] += out; x["total"] += total
+        a["months"][month - 1] += total
+        a.setdefault("estimated", [0] * 12)[month - 1] += total
+        added += total
         usage["model_count"] += name not in models
         row = models.setdefault(name, [name, 0, {}])
         row[1] += total
-        row[2]["Claude Code"] = row[2].get("Claude Code", 0) + total
+        row[2][agent] = row[2].get(agent, 0) + total
         if name in PRICES:  # a sum of many requests: the higher rates for long prompts do not apply
             p_in, p_cached, p_out = PRICES[name]
             items[name] += (plain * p_in + write * p_in * 1.25 + read * p_cached + out * p_out) / 1e6
@@ -392,7 +470,20 @@ def fill_missing_months(usage, year, prompts):
     bill["total"], bill["uncached"] = round(sum(items.values()), 2), round(bill["uncached"], 2)
     usage["bill"] = bill if bill["priced"] else None
     usage["models"] = sorted(models.values(), key=lambda x: (x[0] == "Other", -x[1]))
-    return first
+    usage["estimated"], usage["partial"] = added, partial
+
+
+def mark_gaps(usage, cover):
+    """Months to show as incomplete: work is known, some logs are gone, and nothing was estimated."""
+    partial, every = usage.pop("partial", []), set()
+    for k, months in cover.items():
+        a = usage["agents"].get(k) or {}
+        mine = [int(m["month"][5:]) for m in months if not m["complete"] and (m["month"] in partial or m.get("days_with_neither", 0) > .2 * m["days_worked"] or not a.get("estimated", [0] * 12)[int(m["month"][5:]) - 1])]
+        a["gaps"] = mine
+        every.update(mine)
+    usage["gaps"] = sorted(every)
+    for a in usage["agents"].values():
+        a.pop("days", None)
 
 
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
@@ -472,7 +563,7 @@ def card_data(s):
     u = s["usage"]
     return {**pick(s, "year"), "total": pick(s["total"], "messages"),
             "agents": {k: pick(a, "messages") for k, a in s["agents"].items()},
-            "usage": u and {**pick(u, "calls", "minutes"), "filled": u.get("filled", False), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
+            "usage": u and {**pick(u, "calls", "minutes"), "estimated": u.get("estimated", 0), "gaps": u.get("gaps", []), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
 
 
 def render(template, stats, lang, name):
@@ -572,6 +663,8 @@ def main(argv=None):
     ap.add_argument("--only", default="claude,codex,grok", help="agents to include, comma separated: claude,codex,grok")
     ap.add_argument("--exclude", action="append", default=[], metavar="REGEX", help="drop matching messages, e.g. prompts sent by your own scripts")
     ap.add_argument("--out", type=Path, default=Path("wrapped"))
+    ap.add_argument("--facts", action="store_true", help="print, as JSON, what the logs contain and which months are incomplete, and write nothing")
+    ap.add_argument("--estimate", type=Path, metavar="FILE", help="JSON with tokens estimated for incomplete months, see skills/wrapped/SKILL.md")
     ap.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
     ap.add_argument("--demo", action="store_true", help="use invented numbers instead of your logs")
     a = ap.parse_args(argv)
@@ -586,11 +679,23 @@ def main(argv=None):
     only = {keys[x.strip()] for x in a.only.split(",")}
     if a.demo:
         stats = demo(a.year)
+        mark_gaps(stats["usage"], {})
     else:
-        data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
-        usage = read_usage(a.year, only)
+        raw = {k: list(read()) for k, read in SOURCES.items() if k in only}
+        data = {k: clean(v, a.year, exclude) for k, v in raw.items()}
+        usage, summary = read_usage(a.year, only), read_summary(a.year)
+        cover, kept_from = coverage(usage, {k: clean(v, a.year) for k, v in raw.items()}, summary, a.year, only)
+        if a.facts:
+            print(json.dumps(facts(usage, cover, kept_from, summary, a.year), indent=1))
+            return
+        if a.estimate:
+            try:
+                est = json.loads(a.estimate.read_text(encoding="utf-8-sig"))
+                add_estimate(usage, est, cover, summary)
+            except (OSError, ValueError, RecursionError) as e:
+                sys.exit(f"The estimate was not used: {e}")
         if usage:
-            usage["filled"] = fill_missing_months(usage, a.year, data.get("Claude Code", []))
+            mark_gaps(usage, cover)
         stats = build(data, a.year, usage)
     if not stats:
         sys.exit(f"Nothing found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
@@ -605,9 +710,11 @@ def main(argv=None):
     used = (stats["usage"] or {}).get("agents") or {}
     for k in {**stats["agents"], **used}:
         u, sent = used.get(k), stats["agents"].get(k, {}).get("messages", 0)
-        print(f"{k:12} {sent:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
-    if used and stats["usage"].get("filled"):
-        print(f"\nClaude Code tokens and costs before {stats['usage']['filled']} are an estimate, from the summary Claude Code keeps. The rest is counted from the logs.")
+        print(f"{k:12} {sent:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens" + ("" if u.get("estimated") else f" since {u['first']}") if u else ""))
+    if used and stats["usage"].get("estimated"):
+        print(f"\n{stats['usage']['estimated'] / 1e9:.2f}B of these tokens are an estimate. The rest is counted from the logs.")
+    if used and stats["usage"]["gaps"]:
+        print(f"\nLogs are incomplete for months {', '.join(map(str, stats['usage']['gaps']))}: some tokens are missing from the total. An agent can look at `--facts` and add an estimate: see skills/wrapped/SKILL.md.")
     print(f"\nReport: {report}")
     why = "the browser could not make the PNG" if find_chrome() else "install Chrome to get a PNG"
     print(f"Card:   {png}" if made else f"Card:   {card}  ({why})")

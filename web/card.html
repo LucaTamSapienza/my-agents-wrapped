@@ -15,8 +15,8 @@ dt{font-size:27px;color:var(--on-soft);margin-top:8px;font-weight:500}
 const q=i=>document.getElementById(i);
 q("who").textContent=WHO;
 q("unit").textContent=UNIT;
-q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs(v)}</b>`).join("")+`<br>`+(U?(U.filled?"":t("Counted from the logs I still have: ","Contati nei log che ho ancora: "))+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".":"");
-const f=U?[[n(U.calls),t(`${U.calls===1?"action":"actions"} by the agents`,`${U.calls===1?"azione fatta":"azioni fatte"} dagli agenti`)],[work(U.minutes)[0],t(`${work(U.minutes)[1]} of agent work`,`${work(U.minutes)[1]} di lavoro degli agenti`)]]:[];
+q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs(v)}</b>`).join("")+`<br>`+(U?(NOTE||Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+"."):"");
+const f=U?[U.calls&&[n(U.calls),t(`${U.calls===1?"action":"actions"} by the agents`+FROM_LOGS,`${U.calls===1?"azione fatta":"azioni fatte"} dagli agenti`+FROM_LOGS)],[work(U.minutes)[0],t(`${work(U.minutes)[1]} of agent work`+FROM_LOGS,`${work(U.minutes)[1]} di lavoro degli agenti`+FROM_LOGS)]].filter(Boolean):[];
 if(T.messages)f.push([n(T.messages),t(`${T.messages===1?"message":"messages"} in ${D.year}`,`${T.messages===1?"messaggio":"messaggi"} dell’anno`)]);
 if(U)f.push([`${LV}<small> / 10</small>`,t(`level: ${LEVELS[LV-1]}`,`livello: ${LEVELS[LV-1]}`)]);
 q("facts").innerHTML=f.map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");

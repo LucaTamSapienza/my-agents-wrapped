@@ -1,5 +1,9 @@
 # my-agents-wrapped: agent instructions
 
+## If the user wants their wrapped
+
+Follow `skills/wrapped/SKILL.md`: read the facts, estimate what is missing only if the data allow it, then make the pages. The rest of this file is for changing the code.
+
 ## Context
 
 - If `.agent-context.local.md` exists, read it before working. It points to the owner's private notes outside this repository: read them, never edit them, never copy their content here.

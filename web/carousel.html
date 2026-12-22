@@ -10,7 +10,7 @@ header{display:flex;justify-content:space-between;font-size:28px;font-weight:600
 h1{font-size:112px;line-height:.98;font-weight:800;letter-spacing:-.035em;white-space:nowrap}
 h2{font-size:80px;line-height:1.02;letter-spacing:-.035em;font-weight:800;text-wrap:balance;margin-top:52px}
 .lead{font-size:34px;line-height:1.35;color:var(--soft);margin-top:22px;text-wrap:pretty}.blue .lead{color:var(--on-soft)}
-.fill{margin-block:auto}canvas{width:944px;height:430px;margin:auto 0 44px;display:block}.key:has(+.next){margin-bottom:auto}.next{width:112px;align-self:flex-end;fill:none;stroke:#fff;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
+.fill{margin-block:auto}canvas{width:944px;height:430px;margin:auto 0 44px;display:block}.key:has(+.next),.lead:has(+.next){margin-bottom:auto}.next{width:112px;align-self:flex-end;fill:none;stroke:#fff;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
 .key{font-size:36px;margin-top:40px}.src{font-size:24px!important;line-height:1.4;color:var(--soft);max-width:none!important}
 svg text{font-size:20px}.legend{font-size:30px;margin-bottom:32px}.legend span:before{width:20px;height:20px;border-radius:5px;margin-right:12px}
 .bars{gap:17px 32px}.bars b{font-size:38px;line-height:1.1}.bars small{font-size:24px;max-width:none;margin-top:2px}.bars div{font-size:32px;gap:18px;white-space:nowrap}.bars s{height:34px;border-radius:0 7px 7px 0}
@@ -21,16 +21,15 @@ svg text{font-size:20px}.legend{font-size:30px;margin-bottom:32px}.legend span:b
 /*{{CHARTS}}*/
 const P1=[];
 const page=(h,p,b)=>P1.push(["",`<h2>${h}</h2>${p?`<p class="lead">${p}</p>`:""}<div class="fill">${b}</div>`]);
-P1.push(["blue",`<canvas id="c"></canvas><h1>${UNIT}</h1><div class="key">${PARTS.map(([k,v],i)=>`<span style="--c:${POSTER[i]}">${k} ${bigs(v)}</span>`).join("")}</div><svg class="next" viewBox="0 0 96 56" aria-hidden="true"><path d="M4 28H88M64 6l24 22-24 22"/></svg>`]);
+P1.push(["blue",`<canvas id="c"></canvas><h1>${UNIT}</h1><div class="key">${PARTS.map(([k,v],i)=>`<span style="--c:${POSTER[i]}">${k} ${bigs(v)}</span>`).join("")}</div>${NOTE?`<p class="lead">${NOTE}</p>`:""}<svg class="next" viewBox="0 0 96 56" aria-hidden="true"><path d="M4 28H88M64 6l24 22-24 22"/></svg>`]);
 if(U){
  page(t(`Level ${LV} of 10: ${LEVELS[LV-1]}`,`Livello ${LV} su 10: ${LEVELS[LV-1]}`),t(`${YEAR} in ${D.year}.`,`${YEAR} nel ${D.year}.`),ladder());
- if(U.bill){const x=v=>usd(EST?two(v):v),about=EST?t("About ","Circa "):"";
+ if(U.bill){const x=v=>usd(EST?two(v):v),about=EST?t("About ","Circa "):LOW?t("At least ","Almeno "):"";
   page(t(`${about}${x(U.bill.total)} at API prices`,`${about}${x(U.bill.total)} a prezzi API`),U.cached?t(`${dec(U.cached/U.total*100)}% of the tokens came from the cache. Without it: ${x(U.bill.uncached)}.`,`Il ${dec(U.cached/U.total*100)}% dei token viene dalla cache. Senza: ${x(U.bill.uncached)}.`):"",bill())}
  page(t(`${one(U.model_count,"model","models")} in one year`,`${one(U.model_count,"modello","modelli")} in un anno`),"",legend(UA.map(a=>a[0]))+hbars(FAM(U.models).slice(0,10).map(([m,...z])=>[other(m),...z]),x=>Object.entries(x[2]).map(([k,v])=>[v,col(idx(k))]),bigs));
- /* A month that is partly an estimate is not a record to announce. */
- page(EST?t("Month by month","Mese per mese"):`${longM(peakM(MT)).replace(/^./,c=>c.toUpperCase())}: ${tok(BEST)}`,UA.map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".",legend(UA.map(a=>a[0]))+cols(M.map((m,i)=>({l:m,parts:UA.map(([k,a])=>({v:a.months[i],c:col(idx(k))})),tip:""})),{h:480,fmt:bigs,peak:!EST})
-  +(EST?`<p class="src">${t(`Claude Code before ${day(U.filled)} is an estimate.`,`Claude Code prima ${elide(U.filled)?"dell’":"del "}${day(U.filled)} è una stima.`)}</p>`:""));
- if(U.calls)page(t(`${one(U.calls,"action","actions")} in ${work(U.minutes).join(" ")} of work`,`${one(U.calls,"azione","azioni")} in ${work(U.minutes).join(" ")} di lavoro`),U.crowd[0]>1?t(`On ${day(U.crowd[1])}, ${n(U.crowd[0])} agents were active in the same five minutes.`,`${il(U.crowd[1]).replace(/^./,c=>c.toUpperCase())} ${n(U.crowd[0])} agenti erano attivi negli stessi cinque minuti.`):"",hbars(U.tools.map(([k,v])=>[other(k),v]),x=>[[x[1],"var(--blue)"]],n));
+ /* With an estimate or a gap, no month is a record to announce. */
+ page(EST||LOW?t("Month by month","Mese per mese"):`${longM(peakM(MT)).replace(/^./,c=>c.toUpperCase())}: ${tok(BEST)}`,EST||LOW?"":UA.map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".",legend(UA.map(a=>a[0]))+monthCols({h:480,fmt:bigs,peak:!EST&&!LOW})+(EST||LOW?`<p class="src">${monthNote()}</p>`:""));
+ if(U.calls)page(t(`${one(U.calls,"action","actions")} in ${work(U.minutes).join(" ")} of work`,`${one(U.calls,"azione","azioni")} in ${work(U.minutes).join(" ")} di lavoro`),(FROM_LOGS?t("Counted only from the logs. ","Contate solo nei log. "):"")+(U.crowd[0]>1?t(`On ${day(U.crowd[1])}, ${n(U.crowd[0])} agents were active in the same five minutes.`,`${il(U.crowd[1]).replace(/^./,c=>c.toUpperCase())} ${n(U.crowd[0])} agenti erano attivi negli stessi cinque minuti.`):""),hbars(U.tools.map(([k,v])=>[other(k),v]),x=>[[x[1],"var(--blue)"]],n));
 }
 if(MS)page(t(`${one(T.messages,"message","messages")} from me`,`${one(T.messages,"messaggio mio","messaggi miei")}`),t(`${hour(pk)} is the busiest hour.`,`L’ora di punta è tra ${ore(pk)} e ${ore((pk+1)%24)}.`),cols(D.hours.map((v,h)=>({l:L==="it"?h:hour(h).replace(" ",""),parts:[{v,c:"var(--blue)"}],tip:""})),{h:520,every:3}));
 P1.push(["blue",`<h2>${t("Make yours","Fai il tuo")}</h2><p class="lead">${t("Paste this into Claude Code or Codex.","Incolla questo in Claude Code o Codex.")}</p><div class="fill"><div class="say">Clone https://github.com/LucaTamSapienza/my-agents-wrapped, run it on my logs and show me my card.</div></div><p class="lead">${t("Free and open source. It makes no network requests.","Gratis e open source. Lo script non manda niente in rete.")}</p>`]);

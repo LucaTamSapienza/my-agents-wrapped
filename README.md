@@ -27,6 +27,8 @@ claude plugin install my-agents-wrapped@my-agents-wrapped
 
 Then open Claude Code and type `/my-agents-wrapped:wrapped`, or just ask for your wrapped. The files go to `~/my-agents-wrapped`.
 
+Either way the work is split in two. The script counts what is in your logs. Your agent then checks whether the logs tell the whole year and, where they do not, works out an estimate from your own data, following [the skill](skills/wrapped/SKILL.md). Ask it how it got there.
+
 **Or run it yourself.** Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG and the PDF need Chrome, Chromium or Edge; without them you get `card.html` and the report.
 
 ```bash
@@ -44,6 +46,8 @@ On Windows use `py` instead of `python3`. If your agents run inside WSL, run it 
 | `--only claude,codex` | the agents to include (default: all) |
 | `--exclude REGEX` | leaves out matching messages, for example prompts your own scripts send. Repeatable |
 | `--out DIR` | where to write (default: `wrapped/`, ignored by git) |
+| `--facts` | prints dates and counts as JSON, with the months whose logs are incomplete, and writes nothing |
+| `--estimate FILE` | adds tokens estimated for those months. The file format is in [the skill](skills/wrapped/SKILL.md) |
 | `--no-open` | does not open the report |
 | `--demo` | invented numbers, to see the pages without any log |
 
@@ -78,7 +82,8 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 - **Each response counts once.** Claude Code writes a response on several log lines and repeats its full usage on each: adding up the lines about doubled the total in the logs this was built on.
 - **Copied and forked logs count once**, even when a file is in two folders. A session is one conversation, or one subagent.
 - **The receipt** prices every response at the standard list prices of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing), read on 22 December 2026: input, cache writes, cache reads, output, the higher rates for long prompts and Codex Fast mode. It is not what you paid: subscriptions, Claude fast mode, discounts and older prices are not considered. Models without a public price are left out and the page says how many tokens that is.
-- **Older Claude Code months are estimated.** Claude Code deletes old sessions but keeps a summary by model (`stats-cache.json`). For the time before the oldest log, tokens and costs come from there. The summary seems to count some responses twice, so the truth is between half of it and all of it: the tool takes the middle, 75%. The months follow the days you sent messages, so a month with neither logs nor summary gets a share of the same total. The page then says "about", and its counting notes say what is estimated. Actions and hours are never estimated.
+- **The script never guesses.** Claude Code deletes old sessions, so months with work and no logs are common. They are marked with "?" and the total says "at least". A month counts as incomplete when it has days with messages, or with activity in Claude Code's own summary (`stats-cache.json`), and those days are older than the cleanup period or more than a fifth of them have no log.
+- **An estimate is always marked.** Your agent can add one with `--estimate`. It comes from Claude Code's summary, which keeps tokens by model and by day but can count a response more than once. The script accepts it only for incomplete months that the summary covers, and never more than the summary says. The pages then say "about" and how many tokens are estimated. Two agents can still differ a little: read the method they give you. Actions and hours are never estimated.
 - **Actions** are tool calls, each counted once. Waiting tools are left out. An agent with no token log shows no actions.
 - **Agent hours** are five-minute windows with at least one response, added up over all sessions. They are an estimate of activity, not billing.
 - **Messages** come from the prompt history. Slash and shell commands are left out, and so is the same text sent twice within five seconds in one session. Word counts are messages that contain a word (Italian and English) and skip messages over 1,500 characters, which are usually pastes.
@@ -86,7 +91,7 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 
 ## Limits
 
-- Claude Code deletes old sessions, by default after 30 days. To keep more from now on, raise `cleanupPeriodDays` in `~/.claude/settings.json`. Without its summary, the totals cover only the logs still there, and the pages say so.
+- Claude Code deletes old sessions, by default after 30 days. To keep more from now on, raise `cleanupPeriodDays` in `~/.claude/settings.json`. Tokens whose logs and summary are both gone cannot be recovered.
 - Other machines and cloud sessions are missing, and so are deleted Codex logs.
 - Prompts sent by scripts or other agents can end up in the message history. Use `--exclude`.
 - Antigravity is not supported.

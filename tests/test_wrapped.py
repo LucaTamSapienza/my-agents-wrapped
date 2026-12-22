@@ -193,31 +193,99 @@ class Usage(unittest.TestCase):
         u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
         self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
 
-    def test_missing_months_are_filled_from_the_summary(self):
-        M = 10 ** 6
-        use = {"inputTokens": 0, "outputTokens": M, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}
-        summary = {"firstSessionDate": "2026-04-01T00:00:00Z", "lastComputedDate": "2026-10-01", "modelUsage": {"claude-opus-5": use, "claude-sonnet-4-6": use, "acme": use},
-                   "dailyModelTokens": [{"date": "2026-08-01", "tokensByModel": {"claude-opus-5": 30}}, {"date": "2026-09-01", "tokensByModel": {"claude-opus-5": 10}}]}
-        prompts = [(dt.datetime(2026, m, 5, 12), "hi") for m in (2, 4, 4, 4, 10, 12)]
+    def check(self, logs, messages=(), summary=None, only=("Claude Code",), keep=None, today=dt.date(2026, 12, 22)):
+        """usage and coverage from {day: tokens} in the logs, days with a message, and Claude Code's own summary."""
+        for name, content in (("stats-cache.json", summary), ("settings.json", keep and {"cleanupPeriodDays": keep})):
+            (self.dir / name).write_text(content if isinstance(content, str) else json.dumps(content or {}), encoding="utf-8")
+        rows = {("Claude Code", d): (d + "T12:00:00Z", "claude-opus-5", 0, 0, n, "s", (25, 25)) for d, n in logs.items()}
+        usage = ok.summarize_usage(rows, {}, 2026)
+        typed = {"Claude Code": [(dt.datetime.fromisoformat(d + "T12:00"), "hi") for d in messages]}
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
+            info = ok.read_summary(2026)
+            cover, kept_from = ok.coverage(usage, typed, info, 2026, only, today)
+        return usage, cover, ok.facts(usage, cover, kept_from, info, 2026)
 
-        def fill(first, text=json.dumps(summary)):
-            (self.dir / "stats-cache.json").write_text(text, encoding="utf-8")
-            u = ok.summarize_usage({("Claude Code", 1): (first + "T12:00:00Z", "claude-opus-5", 0, 0, M, "s", (25, 25))}, {}, 2026)
-            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
-                return ok.fill_missing_months(u, 2026, prompts), u
-        done, u = fill("2026-11-05")
-        a = u["agents"]["Claude Code"]
-        self.assertTrue(done)
-        self.assertEqual((u["total"], a["total"], a["first"], u["model_count"]), (3.25 * M, 3.25 * M, "2026-04-01", 3))
-        self.assertEqual({m + 1: x for m, x in enumerate(a["months"]) if x}, {4: 1687500, 10: 562500, 11: M})
-        self.assertEqual(sum(x[1] for x in u["models"]), u["total"])
-        self.assertEqual(u["bill"]["items"], [["Opus 5", 43.75], ["Sonnet 4.6", 11.25]])
-        self.assertEqual((u["bill"]["total"], u["bill"]["priced"]), (55, 2.5 * M))
-        # Logs that begin inside the summary: only the days before them are added.
-        self.assertEqual(fill("2026-08-15")[1]["total"], M + .75 * .75 * M)
-        for first, text in (("2026-07-01", json.dumps(summary)), ("2026-11-05", "[]"), ("2026-11-05", "{}")):
-            done, u = fill(first, text)
-            self.assertEqual((done, u["total"]), (False, M))
+    def gaps(self, usage, cover):
+        ok.mark_gaps(usage, cover)
+        return usage["gaps"]
+
+    DECEMBER = {f"2026-12-{d:02}": 100 for d in range(1, 22)}
+
+    def test_a_resumed_session_does_not_hide_the_months_after_it(self):
+        # One line of September survived. October has messages and no log: it is a gap, not a zero.
+        usage, cover, _ = self.check({"2026-09-28": 1, **self.DECEMBER}, ["2026-09-28", "2026-10-05", "2026-10-06", *self.DECEMBER])
+        self.assertEqual((usage["total"], self.gaps(usage, cover)), (2101, [9, 10]))
+
+    def test_a_summary_that_stopped_early_is_not_spread_over_the_year(self):
+        summary = {"firstSessionDate": "2026-02-12T00:00:00Z", "lastComputedDate": "2026-02-20", "modelUsage": {"claude-opus-5": {"outputTokens": 7}},
+                   "dailyModelTokens": [{"date": "2026-02-12", "tokensByModel": {"claude-opus-5": 7}}]}
+        usage, cover, info = self.check(self.DECEMBER, [f"2026-{m:02}-12" for m in range(2, 13)], summary)
+        self.assertEqual({m["month"]: m["summary_tokens"] for m in info["agents"]["Claude Code"]["months"] if m["summary_tokens"]}, {"2026-02": 7})
+        self.assertEqual((usage["agents"]["Claude Code"]["months"], self.gaps(usage, cover)), ([0] * 11 + [2100], list(range(2, 12))))
+
+    def test_the_summary_is_never_added_to_the_logs(self):
+        # It covers a day that is in the logs, and an earlier year.
+        summary = {"firstSessionDate": "2025-03-01T00:00:00Z", "lastComputedDate": "2026-12-21", "modelUsage": {"claude-opus-5": {"outputTokens": 10 ** 9}},
+                   "dailyModelTokens": [{"date": d, "tokensByModel": {"claude-opus-5": 100}} for d in ("2025-04-01", "2026-12-01")]}
+        usage, cover, info = self.check(self.DECEMBER, self.DECEMBER, summary)
+        self.assertEqual((usage["total"], self.gaps(usage, cover), len(info["agents"]["Claude Code"]["months"])), (2100, [], 1))
+        self.assertEqual(info["agents"]["Claude Code"]["months"][0]["summary_tokens_on_days_with_logs"], 100)
+        self.assertEqual(info["agents"]["Claude Code"]["months"][0]["tokens_in_logs_on_those_days"], 100)
+        self.assertEqual((info["claude_summary"]["first"], info["claude_summary"]["daily_tokens_in_other_years"]), ("2025-03-01", 100))
+
+    def test_without_a_prompt_history_the_summary_still_shows_the_gap(self):
+        usage, cover, _ = self.check(self.DECEMBER, [], {"dailyActivity": [{"date": "2026-10-03"}]})
+        self.assertEqual(self.gaps(usage, cover), [10])
+
+    def test_longer_cleanup_and_stray_days(self):
+        logs = {f"2026-10-{d:02}": 100 for d in range(1, 11)}
+        self.assertEqual(self.gaps(*self.check(logs, logs)[:2]), [10])  # deleted after 30 days: what is left may be a part
+        self.assertEqual(self.gaps(*self.check(logs, logs, keep=400)[:2]), [])
+        self.assertEqual(self.gaps(*self.check(logs, [*logs, "2026-10-20"], keep=400)[:2]), [])  # one message with no answer
+        self.assertEqual(self.gaps(*self.check(logs, [*logs, "2026-10-20", "2026-10-21", "2026-10-22"], keep=400)[:2]), [10])
+
+    def test_damaged_summaries_are_ignored(self):
+        for bad in ("[]", "{", "[" * 5000, {"dailyActivity": 3, "dailyModelTokens": {}, "modelUsage": []}, {"firstSessionDate": 5, "dailyActivity": ["x", {"date": "2026-1-2"}, {"date": None}],
+                    "dailyModelTokens": [{"date": "soon", "tokensByModel": {"a": 1}}, {"date": "2026-12-01", "tokensByModel": 4}, {"date": "2026-12-02", "tokensByModel": {"a": -9, "b": "x"}}], "modelUsage": {"a": 3}}):
+            usage, cover, info = self.check(self.DECEMBER, [], bad)
+            self.assertEqual((usage["total"], self.gaps(usage, cover)), (2100, []))
+            json.dumps(info)
+        (self.dir / "history.jsonl").write_text("\ufeff" + json.dumps({"timestamp": T0 * 1000, "display": "hi"}) + "\n" + "[" * 5000 + '\n{"timestamp": 1' + "0" * 400 + "}\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
+            self.assertEqual([t for _, _, t in ok.read_claude()], ["hi"])
+
+    def test_estimate_is_added_once_and_stays_marked(self):
+        M = 10 ** 6
+        summary = {"dailyActivity": [{"date": "2026-10-05"}], "modelUsage": {"claude-sonnet-4-6": {"outputTokens": 4 * M}}}
+        usage, cover, _ = self.check({"2026-12-01": M}, ["2026-10-05", "2026-11-05", "2026-12-01"], summary)
+        told = {"models": [{"input": 0, "cache_write": 0, "cache_read": 0, "output": 4 * M}], "daily": {}}
+        row = {"agent": "Claude Code", "month": "2026-10", "model": "claude-sonnet-4-6", "input": 0, "cache_write": 0, "cache_read": 0, "output": M}
+        ok.add_estimate(usage, {"method": "x", "months": [row, {**row, "model": "acme-secret"}]}, cover, told)
+        a = usage["agents"]["Claude Code"]
+        self.assertEqual((usage["total"], a["total"], usage["estimated"], usage["model_count"]), (3 * M, 3 * M, 2 * M, 3))
+        self.assertEqual((a["months"][9:], a["estimated"][9:], sum(m[1] for m in usage["models"])), ([2 * M, 0, M], [2 * M, 0, 0], 3 * M))
+        self.assertEqual((usage["bill"]["items"], usage["bill"]["priced"]), ([["Opus 5", 25], ["Sonnet 4.6", 15]], 2 * M))
+        self.assertNotIn("secret", json.dumps(usage))
+        self.assertEqual(self.gaps(usage, cover), [11])
+        ok.add_estimate(usage, {"method": "x", "months": [row], "partial": ["2026-10"]}, cover, told)
+        self.assertEqual((self.gaps(usage, cover), usage["agents"]["Claude Code"]["gaps"]), ([10, 11], [10, 11]))
+        cover["Claude Code"][0]["days_with_neither"] = 1  # half of October is not in the summary: still a gap
+        self.assertEqual(self.gaps(usage, cover), [10, 11])
+
+    def test_estimates_without_a_reason_are_refused(self):
+        summary = {"dailyActivity": [{"date": "2026-10-05"}]}
+        usage, cover, _ = self.check(self.DECEMBER, ["2026-10-05", "2026-09-05", *self.DECEMBER], summary, only=("Claude Code", "Codex"))
+        told = {"models": [], "daily": {"2026-10-05": 50}}
+        row = {"agent": "Claude Code", "month": "2026-10", "model": "claude-opus-5", "input": 1, "cache_write": 1, "cache_read": 1, "output": 1}
+        good = {"method": "x", "months": [row]}
+        for bad in ([], {}, {**good, "method": " "}, {**good, "months": []}, {**good, "months": [3]}, {**good, "partial": 3}, *({**good, "months": [{**row, **x}]} for x in (
+                {"month": "2026-12"}, {"month": "2026-09"}, {"month": "2026-08"}, {"month": "2025-10"}, {"month": None}, {"agent": "Codex"}, {"agent": []}, {"output": -1}, {"output": "9"},
+                {"output": True}, {"output": float("nan")}, {"output": 1e15}, {"output": 48}))):
+            with self.assertRaises(ok.BadEstimate, msg=str(bad)):
+                ok.add_estimate(usage, bad, cover, told)
+            self.assertEqual(usage["total"], 2100)
+        ok.add_estimate(usage, {**good, "months": [{**row, "output": 47}]}, cover, told)
+        self.assertEqual(usage["total"], 2150)
 
     def test_codex_fast_mode_costs_twice(self):
         set_to = lambda tier: {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}
@@ -313,8 +381,11 @@ class Browser(unittest.TestCase):
         cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
                  ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
                  ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"]),
-                 ("report.html", "it", {**usage, "filled": "2026-11-10"}, ["Circa 1,9 milioni di token", "sono una stima", "GPT Sol<small>6</small>"]),
-                 ("carousel.html", "it", {**usage, "filled": "2026-11-10"}, ["Mese per mese", "prima del 10 novembre è una stima", "1/", "Fai il tuo"]), ("carousel.html", "en", None, ["1 message from me", "3/3"])]
+                 ("report.html", "it", {**usage, "estimated": 900000, "gaps": []}, ["Circa 1,9 milioni di token", "900 mila token sono una stima", "GPT Sol<small>6</small>"]),
+                 ("carousel.html", "it", {**usage, "estimated": 900000, "gaps": []}, ["Mese per mese", "sono una stima", "1/", "Fai il tuo"]),
+                 ("report.html", "it", {**usage, "gaps": [10, 11]}, ["Almeno 1,9 milioni di token", "Mese per mese", ">?</text>", "«?» segna un mese"]), ("card.html", "it", {**usage, "gaps": [10]}, ["Almeno: alcuni mesi sono incompleti"]),
+                 ("card.html", "en", {**usage, "estimated": 900000, "gaps": []}, ["900 thousand of these are an estimate"]), ("card.html", "it", {**usage, "estimated": 900000, "gaps": [3]}, ["Mancano i dati di alcuni mesi", "degli agenti, dai log"]),
+                 ("carousel.html", "it", {**usage, "estimated": 9, "gaps": [3]}, ["Almeno: alcuni mesi sono incompleti", "Almeno 1,9 milioni di token"]), ("carousel.html", "en", None, ["1 message from me", "3/3"])]
         with tempfile.TemporaryDirectory() as d:
             for i, (page, lang, u, wanted) in enumerate(cases):
                 path = Path(d) / f"{i}.html"
