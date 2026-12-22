@@ -330,6 +330,33 @@ def summarize_usage(rows, calls, year):
     }
 
 
+def deleted_logs(year, first):
+    """What the Claude Code logs deleted before `first` were worth: (low, high) in dollars, or None.
+
+    Claude Code deletes sessions but keeps a summary by model. The summary seems to add up repeated log lines, which
+    about doubled the totals where both could be compared, so the low end is half of it. An estimate, never a count.
+    """
+    try:
+        s = json.loads((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "stats-cache.json").read_text(encoding="utf-8"))
+        before, every = collections.Counter(), collections.Counter()
+        for day in s.get("dailyModelTokens") or []:
+            for m, v in day["tokensByModel"].items():
+                every[m] += v
+                before[m] += v if f"{year}-01-01" <= day["date"] < first else 0
+        # Models older than the daily list count only when the whole summary falls in the missing period.
+        whole = str(s.get("firstSessionDate"))[:4] == str(year) and str(s.get("lastComputedDate")) <= first
+        high = 0
+        for m, u in (s.get("modelUsage") or {}).items():
+            price = PRICES.get(model_name(m))
+            share = before[m] / every[m] if every[m] else float(whole)
+            if price:
+                high += share * ((count(u, "inputTokens") + 1.25 * count(u, "cacheCreationInputTokens")) * price[0]
+                                 + count(u, "cacheReadInputTokens") * price[1] + count(u, "outputTokens") * price[2]) / 1e6
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return [round(high / 2, 2), round(high, 2)] if high >= 1 else None
+
+
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
 
 
@@ -506,7 +533,10 @@ def main(argv=None):
         stats = demo(a.year)
     else:
         data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
-        stats = build(data, a.year, read_usage(a.year, only))
+        usage = read_usage(a.year, only)
+        if usage and usage["bill"] and "Claude Code" in usage["agents"]:
+            usage["bill"]["past"] = deleted_logs(a.year, usage["agents"]["Claude Code"]["first"])
+        stats = build(data, a.year, usage)
     if not stats:
         sys.exit(f"Nothing found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
     a.out.mkdir(parents=True, exist_ok=True)

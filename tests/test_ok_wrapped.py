@@ -193,6 +193,20 @@ class Usage(unittest.TestCase):
         u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
         self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
 
+    def test_deleted_logs_are_a_range_and_never_overlap_the_logs(self):
+        def past(first, last="2026-10-01"):
+            use = {"inputTokens": 0, "outputTokens": 10 ** 6, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}
+            (self.dir / "stats-cache.json").write_text(json.dumps({"firstSessionDate": "2026-04-01T00:00:00Z", "lastComputedDate": last, "modelUsage": {"claude-opus-5": use, "claude-sonnet-4-6": use, "acme": use},
+                "dailyModelTokens": [{"date": "2026-08-01", "tokensByModel": {"claude-opus-5": 30}}, {"date": "2026-09-01", "tokensByModel": {"claude-opus-5": 10}}]}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
+                return ok.deleted_logs(2026, first)
+        self.assertEqual(past("2026-11-01"), [20, 40])
+        self.assertEqual(past("2026-08-15"), [9.38, 18.75])
+        self.assertIsNone(past("2026-07-01"))
+        (self.dir / "stats-cache.json").write_text("[]", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
+            self.assertIsNone(ok.deleted_logs(2026, "2026-11-01"))
+
     def test_codex_fast_mode_costs_twice(self):
         set_to = lambda tier: {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}
         self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 100000, 100000, 0), set_to("priority"), ("2026-12-01T10:01:00Z", 200000, 100000, 0), set_to("default"), ("2026-12-01T10:02:00Z", 300000, 100000, 0)])
