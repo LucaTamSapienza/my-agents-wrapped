@@ -53,17 +53,17 @@ class Cleaning(unittest.TestCase):
 class Output(unittest.TestCase):
     def test_pages_never_contain_your_words(self):
         s = ok.build({"Codex": msgs("secretclient ok", "secretclient </script><b>x")}, 2026)
-        for page in ("card.html", "report.html"):
+        for page in ("card.html", "report.html", "carousel.html"):
             page_html = ok.render(page, s, "en", "</script><img>")
             self.assertNotIn("secretclient", page_html)
             self.assertNotIn("</script><img>", page_html)
 
     def test_pages_load_nothing_and_link_only_the_source(self):
         s = ok.demo(2026)
-        for page in ("card.html", "report.html"):
+        for page in ("card.html", "report.html", "carousel.html"):
             page_html = ok.render(page, s, "en", "")
             self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", page_html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"} | (
-                {"https://platform.claude.com/docs/en/about-claude/pricing", "https://developers.openai.com/api/docs/pricing"} if page == "report.html" else set()))
+                {"https://platform.claude.com/docs/en/about-claude/pricing", "https://developers.openai.com/api/docs/pricing"} if page != "card.html" else set()) | ({"https://github.com/LucaTamSapienza/my-agents-wrapped,"} if page == "carousel.html" else set()))
             self.assertIsNone(re.search(r"<(?:script|img|iframe|link)[^>]+(?:src|href)=|url\((?!data:)|\bfetch\(|XMLHttpRequest|sendBeacon", page_html))
         self.assertIn("default-src 'none'", ok.render("report.html", s, "en", ""))
 
@@ -178,7 +178,7 @@ class Usage(unittest.TestCase):
         self.codex("a.jsonl", "A", [("2026-12-01T10:00:00Z", 110, 100, 10), {**call, "namespace": "mcp__CANARY", "call_id": "1"}, {**call, "call_id": "2"}], "local/CANARY_MODEL")
         s = ok.build({"Codex": msgs("ok")}, 2026, self.usage())
         self.assertEqual((sorted(s["usage"]["tools"]), s["usage"]["models"][0][0]), ([("MCP", 1), ("Other", 1)], "Other"))
-        for page in ("card.html", "report.html"):
+        for page in ("card.html", "report.html", "carousel.html"):
             self.assertNotIn("CANARY", ok.render(page, s, "en", ""))
         self.assertNotIn("calendar\":", ok.render("card.html", s, "en", ""))
 
@@ -299,13 +299,22 @@ class Browser(unittest.TestCase):
         self.assertEqual(self.shot(good, 0), (True, True))
 
     @unittest.skipUnless(ok.find_chrome() and os.name == "posix", "needs a browser that prints the page")
+    def test_carousel_has_one_pdf_page_for_each_slide(self):
+        with tempfile.TemporaryDirectory() as d:
+            pdf = Path(d) / "carousel.pdf"
+            self.assertTrue(ok.print_pdf(ok.render("carousel.html", ok.demo(2026), "it", "Ada"), pdf))
+            self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", pdf.read_bytes())), 8)
+            self.assertEqual([x.name for x in Path(d).iterdir()], ["carousel.pdf"])
+
+    @unittest.skipUnless(ok.find_chrome() and os.name == "posix", "needs a browser that prints the page")
     def test_small_numbers_read_well(self):
         night = [(dt.datetime(2026, 12, 8, 1, 35), "hello")]
         usage = ok.summarize_usage({("Claude Code", 1): ("2026-12-08T10:00:00Z", "claude-opus-5-6", 1000001, 0, 0, "s", None), ("Codex", 1): ("2026-12-08T10:00:00Z", "gpt-6-sol", 900000, 0, 0, "s", None)}, {}, 2026)
         cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
                  ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
                  ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"]),
-                 ("report.html", "it", {**usage, "filled": True}, ["Circa 1,9 milioni di token", "sono una stima", "GPT Sol<small>6</small>"])]
+                 ("report.html", "it", {**usage, "filled": "2026-11-10"}, ["Circa 1,9 milioni di token", "sono una stima", "GPT Sol<small>6</small>"]),
+                 ("carousel.html", "it", {**usage, "filled": "2026-11-10"}, ["Mese per mese", "prima del 10 novembre è una stima", "1/", "Fai il tuo"]), ("carousel.html", "en", None, ["1 message from me", "3/3"])]
         with tempfile.TemporaryDirectory() as d:
             for i, (page, lang, u, wanted) in enumerate(cases):
                 path = Path(d) / f"{i}.html"

@@ -15,6 +15,6 @@ description: Make the user's yearly Wrapped of their coding agents (Claude Code,
 
 2. Show the user `card.png` from that folder if you can display images. Otherwise give the path it printed.
 
-3. Reply in their language with the total tokens, the level and the two paths. If the script says that some tokens are an estimate, say so. Keep it short.
+3. Reply in their language with the total tokens, the level and the paths it printed. `carousel.pdf` can be uploaded to LinkedIn as a document. If the script says that some tokens are an estimate, say so. Keep it short.
 
 Do not open the log files yourself: the script reads them and makes no network requests. Do not upload or publish the card.

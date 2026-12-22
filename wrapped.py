@@ -470,7 +470,7 @@ def card_data(s):
     """Only what the card prints: people may share the HTML too."""
     pick = lambda d, *keys: {k: d[k] for k in keys}
     u = s["usage"]
-    return {**pick(s, "year", "first", "span"), "total": {**pick(s["total"], "messages", "days"), "phrases": pick(s["total"]["phrases"], "thanks")},
+    return {**pick(s, "year"), "total": pick(s["total"], "messages"),
             "agents": {k: pick(a, "messages") for k, a in s["agents"].items()},
             "usage": u and {**pick(u, "calls", "minutes"), "filled": u.get("filled", False), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
 
@@ -483,6 +483,8 @@ def render(template, stats, lang, name):
     html = (ROOT / "web" / template).read_text(encoding="utf-8")
     shared = (ROOT / "web" / "shared.js").read_text(encoding="utf-8")
     base = (ROOT / "web" / "base.css").read_text(encoding="utf-8").replace("{{FONT}}", font)
+    charts = [(ROOT / "web" / f"charts.{x}").read_text(encoding="utf-8") for x in ("css", "js")]
+    html = html.replace("/*{{CHARTS_CSS}}*/", charts[0]).replace("/*{{CHARTS}}*/", charts[1])
     return html.replace("/*{{BASE}}*/", base).replace("/*{{SHARED}}*/", shared).replace("{{LANG}}", lang).replace('"{{DATA}}"', payload)
 
 
@@ -496,30 +498,45 @@ def find_chrome():
     return next((p for p in paths if os.path.exists(p)), None) or next((shutil.which(n) for n in names if shutil.which(n)), None)
 
 
-def screenshot(page, png, width, height, scale=2):
+def browse(out, args, page=None, html=None):
+    """Open a page in a headless browser that writes one file, and return that file's bytes."""
     chrome = find_chrome()
     if not chrome:
-        return False
-    profile = tempfile.mkdtemp(prefix="chrome-", dir=png.resolve().parent)  # a snap Chromium cannot see /tmp
-    shot = Path(profile) / "card.png"
+        return b""
+    profile = tempfile.mkdtemp(prefix="chrome-", dir=out.resolve().parent)  # a snap Chromium cannot see /tmp
+    made = Path(profile) / out.name
     try:
+        if html is not None:
+            page = Path(profile) / "page.html"
+            page.write_text(html, encoding="utf-8")
         cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", f"--user-data-dir={profile}",
-               f"--force-device-scale-factor={scale}", f"--window-size={width},{height}", "--virtual-time-budget=4000",
-               f"--screenshot={shot}", page.resolve().as_uri()]
+               "--virtual-time-budget=4000", *(a.replace("OUT", str(made)) for a in args), page.resolve().as_uri()]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")  # Chrome refuses to start as root otherwise, as in a container
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
         except (OSError, subprocess.TimeoutExpired):
             pass
-        data = shot.read_bytes() if shot.exists() else b""
-        whole = data[:8] == b"\x89PNG\r\n\x1a\n" and b"IDAT" in data and data[-8:-4] == b"IEND"
-        if not whole or struct.unpack(">II", data[16:24]) != (width * scale, height * scale):
-            return False
-        shutil.move(str(shot), str(png))
-        return True
+        return made.read_bytes() if made.exists() else b""
     finally:
         shutil.rmtree(profile, ignore_errors=True)  # Windows may still hold a file for a moment
+
+
+def screenshot(page, png, width, height, scale=2):
+    data = browse(png, [f"--force-device-scale-factor={scale}", f"--window-size={width},{height}", "--screenshot=OUT"], page)
+    whole = data[:8] == b"\x89PNG\r\n\x1a\n" and b"IDAT" in data and data[-8:-4] == b"IEND"
+    if not whole or struct.unpack(">II", data[16:24]) != (width * scale, height * scale):
+        return False
+    png.write_bytes(data)
+    return True
+
+
+def print_pdf(html, pdf):
+    data = browse(pdf, ["--no-pdf-header-footer", "--print-to-pdf=OUT"], html=html)
+    if data[:5] != b"%PDF-" or b"%%EOF" not in data[-32:]:
+        return False
+    pdf.write_bytes(data)
+    return True
 
 
 def demo(year):
@@ -578,11 +595,13 @@ def main(argv=None):
     if not stats:
         sys.exit(f"Nothing found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
     a.out.mkdir(parents=True, exist_ok=True)
-    report, card, png = a.out / "report.html", a.out / "card.html", a.out / "card.png"
+    report, card, png, pdf = (a.out / x for x in ("report.html", "card.html", "card.png", "carousel.pdf"))
     report.write_text(render("report.html", stats, a.lang, a.name), encoding="utf-8")
     card.write_text(render("card.html", stats, a.lang, a.name), encoding="utf-8")
-    png.unlink(missing_ok=True)
+    for old in (png, pdf):
+        old.unlink(missing_ok=True)
     made = screenshot(card, png, 1080, 1350)
+    slides = print_pdf(render("carousel.html", stats, a.lang, a.name), pdf)
     used = (stats["usage"] or {}).get("agents") or {}
     for k in {**stats["agents"], **used}:
         u, sent = used.get(k), stats["agents"].get(k, {}).get("messages", 0)
@@ -592,6 +611,8 @@ def main(argv=None):
     print(f"\nReport: {report}")
     why = "the browser could not make the PNG" if find_chrome() else "install Chrome to get a PNG"
     print(f"Card:   {png}" if made else f"Card:   {card}  ({why})")
+    if slides:
+        print(f"Slides: {pdf}")
     if not a.no_open:
         webbrowser.open(report.resolve().as_uri())
 

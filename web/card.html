@@ -1,5 +1,5 @@
 <!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8"><title>my-agents-wrapped card</title><style>/*{{BASE}}*/
-/* 4:5 poster: header, the number made of its own units, its key, four facts, one human line */
+/* 4:5 poster: header, the number made of its own units, its key, four facts */
 html,body{width:1080px;height:1350px;overflow:hidden}
 body{background:var(--blue);color:var(--on);padding:60px 68px 54px;display:flex;flex-direction:column}
 header{display:flex;justify-content:space-between;align-items:baseline;font-size:34px;font-weight:600;letter-spacing:-.01em}
@@ -10,17 +10,15 @@ canvas{width:944px;height:430px;margin:52px 0 30px;display:block}
 dl{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:34px 60px}
 dl div{display:flex;flex-direction:column-reverse}dd{font-size:76px;font-weight:800;letter-spacing:-.045em;line-height:1}dd small{font-size:.5em;letter-spacing:-.02em}
 dt{font-size:27px;color:var(--on-soft);margin-top:8px;font-weight:500}
-footer{margin-top:44px;font-size:27px;font-weight:600;display:flex;justify-content:space-between}footer span+span{color:var(--on-soft);font-weight:500}
-</style></head><body><header><span id="who"></span><span>my-agents-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="level"></span><span id="end"></span></footer>
+</style></head><body><header><span id="who"></span><span>my-agents-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl>
 <script>const D="{{DATA}}";/*{{SHARED}}*/
-const q=i=>document.getElementById(i),name=D.name.replace(/[&<>]/g,"");
-q("who").textContent=name?t(`${name} and the agents, ${D.year}`,`${name} e gli agenti, ${D.year}`):t(`Me and my agents, ${D.year}`,`Io e i miei agenti, ${D.year}`);
+const q=i=>document.getElementById(i);
+q("who").textContent=WHO;
 q("unit").textContent=UNIT;
 q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs(v)}</b>`).join("")+`<br>`+(U?(U.filled?"":t("Counted from the logs I still have: ","Contati nei log che ho ancora: "))+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".":"");
 const f=U?[[n(U.calls),t(`${U.calls===1?"action":"actions"} by the agents`,`${U.calls===1?"azione fatta":"azioni fatte"} dagli agenti`)],[work(U.minutes)[0],t(`${work(U.minutes)[1]} of agent work`,`${work(U.minutes)[1]} di lavoro degli agenti`)]]:[];
-if(T.messages)f.push([n(T.messages),t(`${T.messages===1?"message":"messages"} from me since ${day(D.first)}`,`${T.messages===1?"messaggio mio":"messaggi miei"} ${dal(D.first)}`)],[`${n(T.days)}<small> / ${n(D.span)}</small>`,t("days active","giorni in cui ho scritto")]);
+if(T.messages)f.push([n(T.messages),t(`${T.messages===1?"message":"messages"} in ${D.year}`,`${T.messages===1?"messaggio":"messaggi"} dell’anno`)]);
+if(U)f.push([`${LV}<small> / 10</small>`,t(`level: ${LEVELS[LV-1]}`,`livello: ${LEVELS[LV-1]}`)]);
 q("facts").innerHTML=f.map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");
-q("level").textContent=U?t(`Level ${LV} of 10: ${LEVELS[LV-1]}`,`Livello ${LV} su 10: ${LEVELS[LV-1]}`):"";
-q("end").textContent=P.thanks?t(`${n(P.thanks)} “thanks”`,`${n(P.thanks)} «grazie»`):"";
 document.fonts.load("800 100px Bricolage").then(()=>dotWord(q("c"),big(HERO)[0],DOTS,POSTER)(1));
 </script></body></html>

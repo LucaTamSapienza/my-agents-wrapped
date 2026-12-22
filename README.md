@@ -5,6 +5,7 @@ Your year with coding agents, from the logs already on your computer: tokens, mo
 It reads **Claude Code**, **Codex** and **Grok** (the terminal app, messages only) and makes:
 
 - `report.html`, a page with all the charts, your level from 1 to 10, and what it would have cost at API prices;
+- `carousel.pdf`, the same charts as 4:5 pages, to upload to LinkedIn as a document;
 - `card.png`, a 4:5 card to share, with your token count written in dots.
 
 <img src="docs/card.png" width="420" alt="Example card with invented numbers: 18.5 billion tokens, level 6, Sextet">
@@ -26,7 +27,7 @@ claude plugin install my-agents-wrapped@my-agents-wrapped
 
 Then open Claude Code and type `/my-agents-wrapped:wrapped`, or just ask for your wrapped. The files go to `~/my-agents-wrapped`.
 
-**Or run it yourself.** Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
+**Or run it yourself.** Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG and the PDF need Chrome, Chromium or Edge; without them you get `card.html` and the report.
 
 ```bash
 git clone https://github.com/LucaTamSapienza/my-agents-wrapped

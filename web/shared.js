@@ -9,6 +9,7 @@ const one = (x, a, b) => `${n(x)} ${Math.round(x) === 1 ? a : b}`;
 /* Italian articles: il 25 novembre, l’8 dicembre; dal 25, dall’8. */
 const elide = iso => [1, 8, 11].includes(+iso.slice(8)), il = iso => (elide(iso) ? "l’" : "il ") + day(iso), dal = iso => (elide(iso) ? "dall’" : "dal ") + day(iso);
 const U = D.usage;
+const WHO = D.name ? t(`${D.name} and the agents, ${D.year}`, `${D.name} e gli agenti, ${D.year}`) : t(`Me and my agents, ${D.year}`, `Io e i miei agenti, ${D.year}`);
 /* 28500000000 -> ["28.5", "billion"] */
 const big = x => {
   const [v, u, u1] = x >= 9.995e8 ? [x / 1e9, t("billion", "miliardi"), t("billion", "miliardo")] : x >= 999500 ? [x / 1e6, t("million", "milioni"), t("million", "milione")] : x >= 1e4 ? [x / 1e3, t("thousand", "mila"), ""] : [x, "", ""];

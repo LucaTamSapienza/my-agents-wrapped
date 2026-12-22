@@ -20,6 +20,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover tests
-      # The runners ship Chrome: this checks the whole path, PNG included.
+      # The runners ship Chrome: this checks the whole path, PNG and PDF included.
       - run: python wrapped.py --demo --no-open --out out
-      - run: python -c "import os; assert os.path.getsize('out/card.png') > 50000"
+      - run: python -c "import os; assert os.path.getsize('out/card.png') > 50000 and os.path.getsize('out/carousel.pdf') > 50000"
