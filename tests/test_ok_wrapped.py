@@ -54,15 +54,34 @@ class Output(unittest.TestCase):
             self.assertNotIn("secretclient", html)
             self.assertNotIn("</script><img>", html)
 
-    def test_no_network_in_pages(self):
-        s = ok.build({"Codex": msgs("ok")}, 2026)
+    def test_pages_load_nothing_and_link_only_the_source(self):
+        s = ok.demo(2026)
         for page in ("card.html", "report.html"):
-            self.assertIsNone(re.search(r"https?://", ok.render(page, s, "en", "")))
+            html = ok.render(page, s, "en", "")
+            self.assertEqual(set(re.findall(r"https?://[^\s\"'`<]+", html)), {"https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026"})
+            self.assertIsNone(re.search(r"<(?:script|img|iframe|link)[^>]+(?:src|href)=|url\((?!data:)|\bfetch\(|XMLHttpRequest|sendBeacon", html))
+        self.assertIn("default-src 'none'", ok.render("report.html", s, "en", ""))
+
+    def test_demo_is_stable_and_complete(self):
+        a = ok.demo(2026)
+        self.assertEqual(a["usage"]["total"], ok.demo(2026)["usage"]["total"])
+        self.assertEqual(sum(a["usage"]["agents"]["Codex"]["months"]), a["usage"]["agents"]["Codex"]["total"])
+
+    def test_tokens_without_prompt_history(self):
+        s = ok.build({"Claude Code": []}, 2026, ok.demo(2026)["usage"])
+        self.assertEqual((s["total"]["messages"], s["agents"]), (0, {}))
+        self.assertIsNone(ok.build({"Claude Code": []}, 2026))
+
+    def test_demo_run_writes_pages(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ok, "find_chrome", return_value=None), mock.patch("builtins.print"):
+            out = Path(d) / "with space è"
+            ok.main(["--demo", "--no-open", "--out", str(out), "--name", "Zoë"])
+            self.assertIn("Zoë", (out / "report.html").read_text(encoding="utf-8"))
 
     def test_readers(self):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d); g = home / ".grok/sessions/x"; g.mkdir(parents=True)
-            (home / "history.jsonl").write_text('broken\n' + json.dumps({"timestamp": T0 * 1000, "sessionId": "a", "display": "ok", "ts": T0, "text": "hi"}) + "\n")
+            (home / "history.jsonl").write_text('broken\n' + json.dumps({"timestamp": T0 * 1000, "sessionId": "a", "display": "ok", "ts": T0, "text": "hi"}) + "\n", encoding="utf-8")
             (g / "prompt_history.jsonl").write_text(json.dumps({"timestamp": "2026-12-08T00:46:14.531064Z", "prompt": "yo", "is_bash": False}) + "\n")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d, "CODEX_HOME": d}), mock.patch.object(Path, "home", return_value=home):
                 self.assertEqual([[r[2] for r in f()] for f in ok.SOURCES.values()], [["ok"], ["hi"], ["yo"]])
@@ -99,6 +118,16 @@ class Usage(unittest.TestCase):
         u = ok.summarize_usage({("Codex", k): (*r, path) for k, r in seen.items()}, {("Codex", k): c for k, c in tools.items()}, 2026)
         self.assertEqual((u["fresh"], u["cached"], u["out"], u["calls"]), (35, 180, 15, 1))
         self.assertEqual(u["models"][0][0], "GPT-6.2 Sol")
+
+    def test_unreadable_timestamps_are_skipped(self):
+        good = ("2026-06-01T10:00:00.123456789Z", "gpt-5", 1, 1, 1, "f")
+        u = ok.summarize_usage({("Codex", 1): good, ("Codex", 2): ("soon", *good[1:]), ("Codex", 3): (None, *good[1:])}, {("Codex", 1): ("?", "exec")}, 2026)
+        self.assertEqual((u["total"], u["calls"]), (3, 0))
+
+    def test_one_process_when_the_system_refuses_more(self):
+        jobs = [("Codex", ok._codex_usage, self.dir / "missing.jsonl")] * 30
+        with mock.patch.object(ok.concurrent.futures, "ProcessPoolExecutor", side_effect=OSError):
+            self.assertEqual(len(ok._parse_all(jobs)), 30)
 
     def test_other_years_left_out(self):
         self.assertIsNone(ok.summarize_usage({("Codex", 1): ("2025-06-01T10:00:00Z", "gpt-5", 1, 1, 1, "f")}, {}, 2026))

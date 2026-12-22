@@ -5,21 +5,22 @@ body{background:var(--blue);color:var(--on);padding:60px 68px 54px;display:flex;
 header{display:flex;justify-content:space-between;align-items:baseline;font-size:34px;font-weight:600;letter-spacing:-.01em}
 canvas{width:944px;height:430px;margin:52px 0 30px;display:block}
 .unit{font-size:112px;line-height:.98;font-weight:800;letter-spacing:-.035em;white-space:nowrap}
-.key{margin-top:30px;font-size:28px;line-height:1.4;color:var(--on-soft);font-weight:500}
+.key{text-wrap:balance;margin-top:30px;font-size:28px;line-height:1.4;color:var(--on-soft);font-weight:500}
 .key b{color:#fff;font-weight:650;margin-right:26px;white-space:nowrap}.key b:before{content:"";display:inline-block;width:.68em;height:.68em;border-radius:50%;margin-right:.36em;background:var(--c)}
 dl{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:34px 60px}
 dl div{display:flex;flex-direction:column-reverse}dd{font-size:76px;font-weight:800;letter-spacing:-.045em;line-height:1}dd small{font-size:.5em;letter-spacing:-.02em}
 dt{font-size:27px;color:var(--on-soft);margin-top:8px;font-weight:500}
 footer{margin-top:44px;font-size:27px;font-weight:600;display:flex;justify-content:space-between}footer span+span{color:var(--on-soft);font-weight:500}
-</style></head><body><header><span id="who"></span><span>ok-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="end"></span></footer>
+</style></head><body><header><span id="who"></span><span>ok-wrapped</span></header><canvas id="c"></canvas><p class="unit" id="unit"></p><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="level"></span><span id="end"></span></footer>
 <script>const D="{{DATA}}";/*{{SHARED}}*/
 const q=i=>document.getElementById(i),name=D.name.replace(/[&<>]/g,"");
 q("who").textContent=name?t(`${name} and the agents, ${D.year}`,`${name} e gli agenti, ${D.year}`):t(`Me and my agents, ${D.year}`,`Io e i miei agenti, ${D.year}`);
 q("unit").textContent=UNIT;
-q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${big(v)[0]}</b>`).join("")+`<br>${t(`Every dot is ${bigs(DOT)}${U?" tokens":""}.`,`Ogni punto vale ${bigs(DOT)}${U?" di token":""}.`)}`+(U?" "+t("Counted from the logs I still have: ","Contati nei log che ho ancora: ")+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} dal ${day(a.first)}`)).join(", ")+".":"");
+q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${big(v)[0]}</b>`).join("")+`<br>`+(U?t("Counted from the logs I still have: ","Contati nei log che ho ancora: ")+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".":"");
 const f=U?[[n(U.calls),t("actions by the agents","azioni fatte dagli agenti")],[n(U.hours),t("hours of agent work","ore di lavoro degli agenti")]]:[];
-f.push([n(T.messages),t(`messages from me since ${day(D.first)}`,`messaggi miei dal ${day(D.first)}`)],[`${n(T.days)}<small> / ${n(D.span)}</small>`,t("days active","giorni in cui ho scritto")]);
+if(T.messages)f.push([n(T.messages),t(`messages from me since ${day(D.first)}`,`messaggi miei ${dal(D.first)}`)],[`${n(T.days)}<small> / ${n(D.span)}</small>`,t("days active","giorni in cui ho scritto")]);
 q("facts").innerHTML=f.map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");
-q("end").textContent=t(`I said “thanks” in ${n(P.thanks)} messages.`,`Ho detto «grazie» in ${n(P.thanks)} messaggi.`);
+q("level").textContent=U?t(`Level ${LEVELS[LV].name}: ${bigs(BEST)} in ${longM(MT.indexOf(BEST))}`,`Livello ${LEVELS[LV].name}: ${bigs(BEST)} a ${longM(MT.indexOf(BEST))}`):"";
+q("end").textContent=P.thanks?t(`${n(P.thanks)} “thanks”`,`${n(P.thanks)} «grazie»`):"";
 document.fonts.load("800 100px Bricolage").then(()=>dotWord(q("c"),big(HERO)[0],DOTS,POSTER)(1));
 </script></body></html>

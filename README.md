@@ -4,17 +4,25 @@ Your year with coding agents, from the logs already on your computer: tokens, mo
 
 It reads **Claude Code**, **Codex** and **Grok** (the terminal app, messages only) and makes:
 
-- `report.html`, a page with all the charts;
-- `card.png`, a 4:5 card to share, with your token count written in dots. Every dot is a round amount of tokens.
+- `report.html`, a page with all the charts, your level, and a short text to send to a friend;
+- `card.png`, a 4:5 card to share, with your token count written in dots.
+
+<img src="docs/card.png" width="420" alt="Example card with invented numbers: 18.5 billion tokens, level Band">
+
+The numbers in this picture are invented (`--demo`).
 
 ## Run it
 
 Python 3.9 or later. No dependencies, no network, nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
 
 ```bash
+git clone https://github.com/LucaTamSapienza/ok-wrapped
+cd ok-wrapped
 python3 ok_wrapped.py --name Ada            # English
 python3 ok_wrapped.py --name Ada --lang it  # Italian
 ```
+
+On Windows use `py` instead of `python3`. If your agents run inside WSL, run it inside WSL too: that is where their logs are.
 
 | Option | What it does |
 |---|---|
@@ -23,6 +31,21 @@ python3 ok_wrapped.py --name Ada --lang it  # Italian
 | `--exclude REGEX` | leaves out matching messages, for example prompts your own scripts send. Repeatable |
 | `--out DIR` | where to write (default: `wrapped/`, ignored by git) |
 | `--no-open` | does not open the report |
+| `--demo` | invented numbers, to see the pages without any log |
+
+## Compare with friends
+
+Everyone runs it on their own computer and sends the card, or the text under "Now ask a friend for theirs". There is no online ranking, no account and no upload.
+
+Your level comes from your best month:
+
+| Level | Tokens in the month | Developers in the source |
+|---|---|---|
+| Solo | under 1 billion | 12 of 37 (32%) |
+| Band | 1 to 10 billion | 21 of 37 (57%) |
+| Orchestra | over 10 billion | 4 of 37 (11%) |
+
+The bands and the shares are the October 2026 figures in [The State of AI Coding in 2026](https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026) by Santiago Yeomans, TokenMaxxer (15 December 2026). They describe developers who chose to publish their usage and, in the author's words, "skew heavy": not the average developer. The level names are ours, for fun. More tokens does not mean better work.
 
 ## What the pages contain
 
@@ -49,6 +72,8 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 ```bash
 python3 -m unittest discover tests
 ```
+
+They also run on Linux, macOS and Windows with GitHub Actions.
 
 ## License
 

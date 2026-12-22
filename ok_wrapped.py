@@ -4,7 +4,7 @@
 Reads what Claude Code, Codex and Grok keep locally: tokens, models, tool calls and
 prompt history. Writes a report and a shareable card. Standard library only, no network.
 """
-import argparse, base64, collections, concurrent.futures, datetime as dt, json, os, re, shutil, statistics, subprocess, sys, tempfile, webbrowser
+import argparse, base64, collections, concurrent.futures, concurrent.futures.process, datetime as dt, json, os, random, re, shutil, statistics, subprocess, sys, tempfile, webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -147,6 +147,25 @@ def model_name(m):
     return m or "?"
 
 
+def _parse(job):
+    agent, fn, path = job
+    try:
+        return agent, fn(path)
+    except OSError:  # deleted or locked while we read
+        return agent, (str(path), {}, {})
+
+
+def _parse_all(jobs):
+    """Several processes when the system allows them, one otherwise."""
+    if len(jobs) > 20:
+        try:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, min(5, (os.cpu_count() or 2) - 2))) as pool:
+                return list(pool.map(_parse, jobs, chunksize=4))
+        except (OSError, ImportError, NotImplementedError, concurrent.futures.process.BrokenProcessPool):
+            pass
+    return [_parse(j) for j in jobs]
+
+
 def read_usage(year, only):
     """Merge every log file, then count each response and each tool call once."""
     jobs = [(agent, fn, p) for agent, (fn, files) in usage_files(year).items() if agent in only for p in files]
@@ -154,25 +173,22 @@ def read_usage(year, only):
         return None
     print(f"Reading {len(jobs)} session logs...", file=sys.stderr)
     rows, calls = {}, {}
-    with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, min(5, (os.cpu_count() or 2) - 2))) as pool:
-        futures = {pool.submit(fn, p): agent for agent, fn, p in jobs}
-        for f in concurrent.futures.as_completed(futures):
-            try:
-                path, seen, tools = f.result()
-            except OSError:
-                continue
-            agent = futures[f]
-            for k, r in seen.items():
-                old = rows.get((agent, k))
-                if old is None or r[4] > old[4]:
-                    rows[agent, k] = (*r, path)
-            for k, c in tools.items():
-                calls.setdefault((agent, k), c)
+    for agent, (path, seen, tools) in _parse_all(jobs):
+        for k, r in seen.items():
+            old = rows.get((agent, k))
+            if old is None or r[4] > old[4]:
+                rows[agent, k] = (*r, path)
+        for k, c in tools.items():
+            calls.setdefault((agent, k), c)
     return summarize_usage(rows, calls, year)
 
 
 def local(ts):
-    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone()
+    """Local time of a log timestamp, or None when it cannot be read."""
+    try:
+        return dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", ts).replace("Z", "+00:00")).astimezone()
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 SLOT = 5  # minutes
@@ -184,7 +200,7 @@ def summarize_usage(rows, calls, year):
     for (agent, _), (ts, model, fresh, cached, out, path) in rows.items():
         total = fresh + cached + out
         when = local(ts)
-        if not total or when.year != year:
+        if not total or when is None or when.year != year:
             continue
         a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0})
         a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
@@ -199,7 +215,8 @@ def summarize_usage(rows, calls, year):
         return None
     tools = collections.Counter()
     for (agent, _), (ts, name) in calls.items():
-        if agent in agents and name not in IDLE and local(ts).year == year:
+        when = local(ts)
+        if agent in agents and name not in IDLE and when and when.year == year:
             tools[tool_name(name)] += 1
             agents[agent]["calls"] += 1
     crowd = max(slots, key=lambda s: (len(slots[s]), s))
@@ -226,7 +243,10 @@ def clean(rows, year, exclude=()):
     last, out = {}, []
     for ts, session, text in sorted(((t, str(s), x) for t, s, x in rows if isinstance(x, str)), key=lambda r: r[0]):
         text = re.sub(r"\[(?:Pasted text|Image|\.\.\.Truncated text)[^\]]*\]", " ", text).strip()
-        when = dt.datetime.fromtimestamp(ts)
+        try:
+            when = dt.datetime.fromtimestamp(ts)
+        except (ValueError, OverflowError, OSError):
+            continue
         if not text or when.year != year or text[0] in "/!" or any(p.search(text) for p in exclude):
             continue
         prev = last.get(session)
@@ -260,8 +280,12 @@ def summarize(messages):
 
 def build(data, year, usage=None):
     everything = sorted((m for v in data.values() for m in v), key=lambda m: m[0])
-    if not everything:
-        return None
+    if not everything:  # some editors keep session logs but no prompt history
+        if not usage:
+            return None
+        day = min(a["first"] for a in usage["agents"].values())
+        return {"year": year, "usage": usage, "first": day, "last": day, "span": 1, "total": summarize([]), "agents": {},
+                "hours": [0] * 24, "calendar": {}, "streak": 0, "busiest": [day, 0]}
     per_day = collections.Counter(w.date() for w, _ in everything)
     first, last = everything[0][0].date(), everything[-1][0].date()
     streak = best = 0
@@ -295,7 +319,10 @@ def render(template, stats, lang, name):
 def find_chrome():
     paths = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
-    names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"]
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        if os.environ.get(var):
+            paths += [os.path.join(os.environ[var], *p) for p in (("Google", "Chrome", "Application", "chrome.exe"), ("Chromium", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
+    names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge", "microsoft-edge-stable"]
     return next((p for p in paths if os.path.exists(p)), None) or next((shutil.which(n) for n in names if shutil.which(n)), None)
 
 
@@ -303,18 +330,49 @@ def screenshot(page, png, width, height, scale=2):
     chrome = find_chrome()
     if not chrome:
         return False
-    with tempfile.TemporaryDirectory() as profile:
+    png = png.resolve()  # Chrome on Windows does not resolve a relative path against our folder
+    profile = tempfile.mkdtemp(prefix="chrome-", dir=png.parent)  # a snap Chromium cannot see /tmp
+    try:
         cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", f"--user-data-dir={profile}",
                f"--force-device-scale-factor={scale}", f"--window-size={width},{height}", "--virtual-time-budget=4000",
                f"--screenshot={png}", page.resolve().as_uri()]
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            cmd.insert(1, "--no-sandbox")  # Chrome refuses to start as root otherwise, as in a container
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
-        except subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired):
             pass
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)  # Windows may still hold a file for a moment
     return png.exists()
 
 
+def demo(year):
+    """Invented numbers, to see the pages without any log."""
+    R, start = random.Random(7), dt.datetime(year, 2, 2)
+    words = ["ok", "ok go", "why did this fail?", "thanks", "no, keep the old layout", "I like it, ship it", "add a test for the empty case and run the suite again", "hmm", "sorry, wrong file"]
+    data, rows, calls = {"Claude Code": [], "Codex": []}, {}, {}
+    tools = ["Bash", "Read", "Edit", "Bash", "Grep", "Write", "mcp__demo__query", "Agent"]
+    for d in range(300):
+        when = start + dt.timedelta(d)
+        if when.year != year or (when.weekday() > 4 and R.random() < .7):
+            continue
+        for agent, model, share in (("Claude Code", "claude-opus-5-6" if d > 200 else "claude-sonnet-5-6", 1), ("Codex", "gpt-6.2-sol", .45)):
+            for i in range(int(R.randint(4, 30) * share)):
+                at = when.replace(hour=min(23, max(0, int(R.gauss(15, 4)))), minute=R.randrange(60))
+                data[agent].append((at, R.choice(words)))
+                key, ts = (agent, f"{d}-{i}"), at.astimezone().isoformat()
+                cached = int(R.randint(100_000, 2_400_000) * (1 + d / 100))
+                rows[key] = (ts, model, cached // 28, cached, cached // 240, f"{d}-{i % 6}")
+                for c in range(R.randint(1, 9)):
+                    calls[agent, f"{d}-{i}-{c}"] = (ts, R.choice(tools))
+    return build({k: sorted(v) for k, v in data.items()}, year, summarize_usage(rows, calls, year))
+
+
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):  # a Windows console may not know every character of a path
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--year", type=int, default=dt.date.today().year)
     ap.add_argument("--lang", choices=["en", "it"], default="en")
@@ -322,7 +380,8 @@ def main(argv=None):
     ap.add_argument("--only", default="claude,codex,grok", help="agents to include, comma separated: claude,codex,grok")
     ap.add_argument("--exclude", action="append", default=[], metavar="REGEX", help="drop matching messages, e.g. prompts sent by your own scripts")
     ap.add_argument("--out", type=Path, default=Path("wrapped"))
-    ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--no-open", action="store_true", help="do not open the report in the browser")
+    ap.add_argument("--demo", action="store_true", help="use invented numbers instead of your logs")
     a = ap.parse_args(argv)
     try:
         exclude = [re.compile(x, re.I) for x in a.exclude]
@@ -333,19 +392,23 @@ def main(argv=None):
     if unknown:
         ap.error(f"--only does not know {', '.join(unknown)}")
     only = {keys[x.strip()] for x in a.only.split(",")}
-    data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
-    stats = build(data, a.year, read_usage(a.year, only))
+    if a.demo:
+        stats = demo(a.year)
+    else:
+        data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
+        stats = build(data, a.year, read_usage(a.year, only))
     if not stats:
-        sys.exit(f"No prompts found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
+        sys.exit(f"Nothing found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
     a.out.mkdir(parents=True, exist_ok=True)
     report, card, png = a.out / "report.html", a.out / "card.html", a.out / "card.png"
     report.write_text(render("report.html", stats, a.lang, a.name), encoding="utf-8")
     card.write_text(render("card.html", stats, a.lang, a.name), encoding="utf-8")
     png.unlink(missing_ok=True)
     made = screenshot(card, png, 1080, 1350)
-    for k, v in stats["agents"].items():
-        u = ((stats["usage"] or {}).get("agents") or {}).get(k)
-        print(f"{k:12} {v['messages']:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
+    used = (stats["usage"] or {}).get("agents") or {}
+    for k in {**stats["agents"], **used}:
+        u, sent = used.get(k), stats["agents"].get(k, {}).get("messages", 0)
+        print(f"{k:12} {sent:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
     print(f"\nReport: {report}")
     print(f"Card:   {png if made else str(card) + '  (install Chrome to get a PNG)'}")
     if not a.no_open:
