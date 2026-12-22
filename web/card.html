@@ -1,0 +1,22 @@
+<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8"><title>ok-wrapped card</title><style>/*{{BASE}}*/
+/* 4:5 poster: header line, the word, its key, three facts, one line of credit */
+html,body{width:1080px;height:1350px;overflow:hidden}
+body{background:var(--blue);color:var(--on);padding:64px 68px 56px;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:baseline;font-size:34px;font-weight:600;letter-spacing:-.01em}
+canvas{width:944px;height:632px;margin:44px 0 46px;display:block}
+.key{font-size:62px;line-height:1.08;font-weight:700;letter-spacing:-.032em}
+.key i{font-style:normal;display:block}.key i:before{content:"";display:inline-block;width:.62em;height:.62em;border-radius:50%;margin-right:.2em;background:var(--thanks)}
+dl{margin-top:auto;display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:0 40px}
+dl div{display:flex;flex-direction:column-reverse}dd{font-size:84px;font-weight:800;letter-spacing:-.045em;line-height:1;font-variant-numeric:lining-nums}
+dt{font-size:27px;color:var(--on-soft);margin-top:10px;font-weight:500}
+footer{margin-top:44px;font-size:25px;color:var(--on-soft);display:flex;justify-content:space-between}
+</style></head><body><header><span id="who"></span><span id="yr"></span></header><canvas id="c"></canvas><p class="key" id="key"></p><dl id="facts"></dl><footer><span id="src"></span><span>ok-wrapped</span></footer>
+<script>const D="{{DATA}}";/*{{SHARED}}*/
+const q=i=>document.getElementById(i);
+q("who").textContent=t(D.name?`${D.name} and the coding agents`:"Me and my coding agents",D.name?`${D.name} e gli agenti`:"Io e i miei agenti");q("yr").textContent=D.year;
+q("key").innerHTML=t(`I said “${LABEL[HERO]}” in ${n(P[HERO])} messages. <i>“${LABEL.thanks}” in ${n(P.thanks)}.</i>`,`Ho detto «${LABEL[HERO]}» in ${n(P[HERO])} messaggi. <i>«${LABEL.thanks}» in ${n(P.thanks)}.</i>`);
+const pk=D.hours.indexOf(Math.max(...D.hours));
+q("facts").innerHTML=[[n(T.messages),t("messages written","messaggi scritti")],[`${n(T.days)}<span style="font-size:.5em;letter-spacing:-.02em"> / ${n(D.span)}</span>`,t("days active","giorni in cui ho scritto")],[hour(pk),t("busiest hour","l’ora di punta")]].map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");
+q("src").textContent=`${Object.keys(D.agents).join(", ")}, ${t("since","dal")} ${day(D.first)}`;
+document.fonts.load("800 100px Bricolage").then(()=>dotWord(q("c"),HERO,P[HERO],P.thanks,["#fff","#FF6A3D","#2F43F5"])(1));
+</script></body></html>

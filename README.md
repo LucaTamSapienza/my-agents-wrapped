@@ -1,30 +1,51 @@
 # ok-wrapped
 
-> Work in progress.
+Your year with coding agents, told by how you talk to them: how often you say "ok", how often you say "thanks", how long your prompts are and when you write them.
 
-## Question
+It reads the prompt history that **Claude Code**, **Codex** and **Grok** (the terminal app) already keep on your computer, and makes:
 
-What this project tries to find out, in one or two sentences.
+- `report.html`, a private page with all the charts;
+- `card.png`, a 4:5 card to share. Every dot is one message.
 
-## What I tried
+## Run it
 
-The setup, the variants compared and why.
-
-## How to reproduce
+Python 3.9 or later. No dependencies, no network, nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
 
 ```bash
-# environment, pinned versions
-# exact commands, with seeds
+python3 ok_wrapped.py --name Ada            # English
+python3 ok_wrapped.py --name Ada --lang it  # Italian
 ```
 
-## Results
+| Option | What it does |
+|---|---|
+| `--year 2026` | the year to read (default: this one) |
+| `--exclude REGEX` | leaves out matching messages, for example prompts your own scripts send. Repeatable |
+| `--out DIR` | where to write (default: `wrapped/`, ignored by git) |
+| `--no-open` | does not open the report |
 
-What was measured, negative results included. Every number comes with the command that produced it.
+## Before you share
+
+The card only shows totals and a fixed list of words ("ok", "thanks"...). **The report also lists your most used words, which can include client or project names: keep it private.**
+
+## How it counts
+
+- Counts are messages that contain a word, not occurrences. The words are Italian and English.
+- Slash commands and shell commands are left out. So is the same text sent twice within five seconds in one session.
+- Messages over 1,500 characters are treated as pastes: they count as messages, but their words do not.
+- Hours use your computer's current time zone.
 
 ## Limits
 
-What was not tested and what could change the conclusion.
+- It sees only what is in the history files on this computer. Other machines, cloud sessions and deleted history are missing.
+- Prompts sent by scripts or other agents can end up in the same history. Use `--exclude`.
+- Antigravity is not supported.
 
-## References
+## Tests
 
-Papers, repositories and posts this project builds on.
+```bash
+python3 -m unittest discover tests
+```
+
+## License
+
+MIT. The bundled font is Bricolage Grotesque, SIL Open Font License (`web/FONT-LICENSE.txt`).
