@@ -16,7 +16,7 @@ footer{margin-top:44px;font-size:27px;font-weight:600;display:flex;justify-conte
 const q=i=>document.getElementById(i),name=D.name.replace(/[&<>]/g,"");
 q("who").textContent=name?t(`${name} and the agents, ${D.year}`,`${name} e gli agenti, ${D.year}`):t(`Me and my agents, ${D.year}`,`Io e i miei agenti, ${D.year}`);
 q("unit").textContent=UNIT;
-q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs(v)}</b>`).join("")+`<br>`+(U?t("Counted from the logs I still have: ","Contati nei log che ho ancora: ")+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".":"");
+q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs(v)}</b>`).join("")+`<br>`+(U?(U.filled?"":t("Counted from the logs I still have: ","Contati nei log che ho ancora: "))+Object.entries(U.agents).map(([k,a])=>t(`${k} since ${day(a.first)}`,`${k} ${dal(a.first)}`)).join(", ")+".":"");
 const f=U?[[n(U.calls),t(`${U.calls===1?"action":"actions"} by the agents`,`${U.calls===1?"azione fatta":"azioni fatte"} dagli agenti`)],[work(U.minutes)[0],t(`${work(U.minutes)[1]} of agent work`,`${work(U.minutes)[1]} di lavoro degli agenti`)]]:[];
 if(T.messages)f.push([n(T.messages),t(`${T.messages===1?"message":"messages"} from me since ${day(D.first)}`,`${T.messages===1?"messaggio mio":"messaggi miei"} ${dal(D.first)}`)],[`${n(T.days)}<small> / ${n(D.span)}</small>`,t("days active","giorni in cui ho scritto")]);
 q("facts").innerHTML=f.map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");

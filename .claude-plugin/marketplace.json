@@ -1,0 +1,12 @@
+{
+  "name": "ok-wrapped",
+  "description": "Your year with coding agents, as a page and a card.",
+  "owner": {"name": "Luca Tam"},
+  "plugins": [
+    {
+      "name": "ok-wrapped",
+      "source": "./",
+      "description": "Your year with Claude Code and Codex, from the logs already on your computer."
+    }
+  ]
+}

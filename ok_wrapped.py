@@ -330,31 +330,69 @@ def summarize_usage(rows, calls, year):
     }
 
 
-def deleted_logs(year, first):
-    """What the Claude Code logs deleted before `first` were worth: (low, high) in dollars, or None.
+def fill_missing_months(usage, year, prompts):
+    """Add to `usage` what Claude Code did before its oldest log. Returns True if something was added.
 
-    Claude Code deletes sessions but keeps a summary by model. The summary seems to add up repeated log lines, which
-    about doubled the totals where both could be compared, so the low end is half of it. An estimate, never a count.
+    Claude Code deletes old sessions but keeps a summary by model. The summary seems to add up repeated log lines, which
+    about doubled the totals where both could be compared, so the truth is between half of it and all of it: we take
+    the middle. The days come from the prompt history, which is never deleted. This is an estimate, not a count.
     """
+    claude = usage["agents"].get("Claude Code")
+    if not claude:
+        return False
+    first = claude["first"]
     try:
         s = json.loads((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "stats-cache.json").read_text(encoding="utf-8"))
-        before, every = collections.Counter(), collections.Counter()
+        before, every, days = collections.Counter(), collections.Counter(), collections.Counter()
         for day in s.get("dailyModelTokens") or []:
             for m, v in day["tokensByModel"].items():
                 every[m] += v
-                before[m] += v if f"{year}-01-01" <= day["date"] < first else 0
+                if f"{year}-01-01" <= day["date"] < first:
+                    before[m] += v
+                    days[day["date"]] += v
+        start = max(str(s.get("firstSessionDate"))[:10], f"{year}-01-01")
+        dt.date.fromisoformat(start)
         # Models older than the daily list count only when the whole summary falls in the missing period.
         whole = str(s.get("firstSessionDate"))[:4] == str(year) and str(s.get("lastComputedDate")) <= first
-        high = 0
+        found = collections.defaultdict(lambda: [0, 0, 0, 0])  # fresh input, cache writes, cache reads, output
         for m, u in (s.get("modelUsage") or {}).items():
-            price = PRICES.get(model_name(m))
-            share = before[m] / every[m] if every[m] else float(whole)
-            if price:
-                high += share * ((count(u, "inputTokens") + 1.25 * count(u, "cacheCreationInputTokens")) * price[0]
-                                 + count(u, "cacheReadInputTokens") * price[1] + count(u, "outputTokens") * price[2]) / 1e6
+            share = .75 * (before[m] / every[m] if every[m] else float(whole))
+            for i, k in enumerate(("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")):
+                found[model_name(m)][i] += round(share * count(u, k))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return [round(high / 2, 2), round(high, 2)] if high >= 1 else None
+        return False
+    added = sum(map(sum, found.values()))
+    if not added or start >= first:
+        return False
+    typed = collections.Counter(w.date().isoformat() for w, _ in prompts if start <= w.date().isoformat() < first)
+    weights = typed or days or {start: 1}
+    for day, w in weights.items():
+        claude["months"][int(day[5:7]) - 1] += added * w / sum(weights.values())
+    claude["months"] = [round(x) for x in claude["months"]]
+    claude["first"] = start
+    models = {m: [m, total, by] for m, total, by in usage["models"]}
+    bill = usage["bill"] or {"items": [], "total": 0, "uncached": 0, "priced": 0}
+    items = collections.Counter(dict(bill["items"]))
+    for name, (plain, write, read, out) in found.items():
+        total = plain + write + read + out
+        if not total:
+            continue
+        for a in (usage, claude):
+            a["fresh"] += plain + write; a["cached"] += read; a["out"] += out; a["total"] += total
+        usage["model_count"] += name not in models
+        row = models.setdefault(name, [name, 0, {}])
+        row[1] += total
+        row[2]["Claude Code"] = row[2].get("Claude Code", 0) + total
+        if name in PRICES:  # a sum of many requests: the higher rates for long prompts do not apply
+            p_in, p_cached, p_out = PRICES[name]
+            items[name] += (plain * p_in + write * p_in * 1.25 + read * p_cached + out * p_out) / 1e6
+            bill["uncached"] += ((plain + write + read) * p_in + out * p_out) / 1e6
+            bill["priced"] += total
+    bill["items"] = [[m, round(v, 2)] for m, v in items.most_common()]
+    bill["total"], bill["uncached"] = round(sum(items.values()), 2), round(bill["uncached"], 2)
+    usage["bill"] = bill if bill["priced"] else None
+    usage["models"] = sorted(models.values(), key=lambda x: (x[0] == "Other", -x[1]))
+    return True
 
 
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
@@ -434,7 +472,7 @@ def card_data(s):
     u = s["usage"]
     return {**pick(s, "year", "first", "span"), "total": {**pick(s["total"], "messages", "days"), "phrases": pick(s["total"]["phrases"], "thanks")},
             "agents": {k: pick(a, "messages") for k, a in s["agents"].items()},
-            "usage": u and {**pick(u, "calls", "minutes"), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
+            "usage": u and {**pick(u, "calls", "minutes"), "filled": u.get("filled", False), "agents": {k: pick(a, "total", "first") for k, a in u["agents"].items()}}}
 
 
 def render(template, stats, lang, name):
@@ -534,8 +572,8 @@ def main(argv=None):
     else:
         data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
         usage = read_usage(a.year, only)
-        if usage and usage["bill"] and "Claude Code" in usage["agents"]:
-            usage["bill"]["past"] = deleted_logs(a.year, usage["agents"]["Claude Code"]["first"])
+        if usage:
+            usage["filled"] = fill_missing_months(usage, a.year, data.get("Claude Code", []))
         stats = build(data, a.year, usage)
     if not stats:
         sys.exit(f"Nothing found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")

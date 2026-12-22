@@ -193,19 +193,31 @@ class Usage(unittest.TestCase):
         u = ok.summarize_usage({("Codex", i): ("2026-06-01T10:00:00Z", m, M, 0, 0, "s", ok.list_price(m, M, 0, 0)) for i, m in enumerate(("gpt-5.2", "acme"))}, {}, 2026)
         self.assertEqual(u["bill"], {"items": [["GPT-5.2", 1.75]], "total": 1.75, "uncached": 1.75, "priced": M})
 
-    def test_deleted_logs_are_a_range_and_never_overlap_the_logs(self):
-        def past(first, last="2026-10-01"):
-            use = {"inputTokens": 0, "outputTokens": 10 ** 6, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}
-            (self.dir / "stats-cache.json").write_text(json.dumps({"firstSessionDate": "2026-04-01T00:00:00Z", "lastComputedDate": last, "modelUsage": {"claude-opus-5": use, "claude-sonnet-4-6": use, "acme": use},
-                "dailyModelTokens": [{"date": "2026-08-01", "tokensByModel": {"claude-opus-5": 30}}, {"date": "2026-09-01", "tokensByModel": {"claude-opus-5": 10}}]}), encoding="utf-8")
+    def test_missing_months_are_filled_from_the_summary(self):
+        M = 10 ** 6
+        use = {"inputTokens": 0, "outputTokens": M, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0}
+        summary = {"firstSessionDate": "2026-04-01T00:00:00Z", "lastComputedDate": "2026-10-01", "modelUsage": {"claude-opus-5": use, "claude-sonnet-4-6": use, "acme": use},
+                   "dailyModelTokens": [{"date": "2026-08-01", "tokensByModel": {"claude-opus-5": 30}}, {"date": "2026-09-01", "tokensByModel": {"claude-opus-5": 10}}]}
+        prompts = [(dt.datetime(2026, m, 5, 12), "hi") for m in (2, 4, 4, 4, 10, 12)]
+
+        def fill(first, text=json.dumps(summary)):
+            (self.dir / "stats-cache.json").write_text(text, encoding="utf-8")
+            u = ok.summarize_usage({("Claude Code", 1): (first + "T12:00:00Z", "claude-opus-5", 0, 0, M, "s", (25, 25))}, {}, 2026)
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
-                return ok.deleted_logs(2026, first)
-        self.assertEqual(past("2026-11-01"), [20, 40])
-        self.assertEqual(past("2026-08-15"), [9.38, 18.75])
-        self.assertIsNone(past("2026-07-01"))
-        (self.dir / "stats-cache.json").write_text("[]", encoding="utf-8")
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.dir)}):
-            self.assertIsNone(ok.deleted_logs(2026, "2026-11-01"))
+                return ok.fill_missing_months(u, 2026, prompts), u
+        done, u = fill("2026-11-05")
+        a = u["agents"]["Claude Code"]
+        self.assertTrue(done)
+        self.assertEqual((u["total"], a["total"], a["first"], u["model_count"]), (3.25 * M, 3.25 * M, "2026-04-01", 3))
+        self.assertEqual({m + 1: x for m, x in enumerate(a["months"]) if x}, {4: 1687500, 10: 562500, 11: M})
+        self.assertEqual(sum(x[1] for x in u["models"]), u["total"])
+        self.assertEqual(u["bill"]["items"], [["Opus 5", 43.75], ["Sonnet 4.6", 11.25]])
+        self.assertEqual((u["bill"]["total"], u["bill"]["priced"]), (55, 2.5 * M))
+        # Logs that begin inside the summary: only the days before them are added.
+        self.assertEqual(fill("2026-08-15")[1]["total"], M + .75 * .75 * M)
+        for first, text in (("2026-07-01", json.dumps(summary)), ("2026-11-05", "[]"), ("2026-11-05", "{}")):
+            done, u = fill(first, text)
+            self.assertEqual((done, u["total"]), (False, M))
 
     def test_codex_fast_mode_costs_twice(self):
         set_to = lambda tier: {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}
@@ -292,7 +304,8 @@ class Browser(unittest.TestCase):
         usage = ok.summarize_usage({("Claude Code", 1): ("2026-12-08T10:00:00Z", "claude-opus-5-6", 1000001, 0, 0, "s", None), ("Codex", 1): ("2026-12-08T10:00:00Z", "gpt-6-sol", 900000, 0, 0, "s", None)}, {}, 2026)
         cases = [("report.html", "it", None, ["1 messaggio è partito", "tra l’1 e le 2", "E tu? 1 messaggio", "l’8 dicembre"]),
                  ("report.html", "en", None, ["1 message went out", "And you? 1 message<"]),
-                 ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"])]
+                 ("report.html", "it", usage, ["1,9 milioni di token", "Codex 900 mila"]), ("card.html", "en", usage, ["Claude Code 1 million", "Codex 900 thousand"]),
+                 ("report.html", "it", {**usage, "filled": True}, ["Circa 1,9 milioni di token", "sono una stima"])]
         with tempfile.TemporaryDirectory() as d:
             for i, (page, lang, u, wanted) in enumerate(cases):
                 path = Path(d) / f"{i}.html"

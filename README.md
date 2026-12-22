@@ -13,7 +13,20 @@ The numbers in this picture are invented (`--demo`).
 
 ## Run it
 
-Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
+**Ask your agent.** Paste this into Claude Code or Codex:
+
+> Clone https://github.com/LucaTamSapienza/ok-wrapped, run it on my logs and show me my card.
+
+**Or install the Claude Code plugin.** In your terminal:
+
+```bash
+claude plugin marketplace add LucaTamSapienza/ok-wrapped
+claude plugin install ok-wrapped@ok-wrapped
+```
+
+Then open Claude Code and type `/ok-wrapped:wrapped`, or just ask for your wrapped. The files go to `~/ok-wrapped`.
+
+**Or run it yourself.** Python 3.9 or later. No dependencies. The tool and its pages make no network requests: nothing leaves your computer. The PNG needs Chrome, Chromium or Edge; without them you get `card.html`.
 
 ```bash
 git clone https://github.com/LucaTamSapienza/ok-wrapped
@@ -63,7 +76,8 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 - **Tokens** are input, cache and output together. Most of them are context read again from cache before every step; the receipt shows what that saves.
 - **Each response counts once.** Claude Code writes a response on several log lines and repeats its full usage on each: adding up the lines about doubled the total in the logs this was built on.
 - **Copied and forked logs count once**, even when a file is in two folders. A session is one conversation, or one subagent.
-- **The receipt** prices every response at the standard list prices of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing), read on 22 December 2026: input, cache writes, cache reads, output, the higher rates for long prompts and Codex Fast mode. When Claude Code has deleted older logs, the page adds a range estimated from the summary it keeps (`stats-cache.json`): that summary seems to count some responses twice, so the low end is half of it. Days with neither logs nor summary are missing. It is not what you paid: subscriptions, Claude fast mode, discounts and older prices are not considered. Models without a public price are left out and the page says how many tokens that is.
+- **The receipt** prices every response at the standard list prices of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing), read on 22 December 2026: input, cache writes, cache reads, output, the higher rates for long prompts and Codex Fast mode. It is not what you paid: subscriptions, Claude fast mode, discounts and older prices are not considered. Models without a public price are left out and the page says how many tokens that is.
+- **Older Claude Code months are estimated.** Claude Code deletes old sessions but keeps a summary by model (`stats-cache.json`). For the time before the oldest log, tokens and costs come from there. The summary seems to count some responses twice, so the truth is between half of it and all of it: the tool takes the middle, 75%. The months follow the days you sent messages, so a month with neither logs nor summary gets a share of the same total. The page then says "about", and its counting notes say what is estimated. Actions and hours are never estimated.
 - **Actions** are tool calls, each counted once. Waiting tools are left out. An agent with no token log shows no actions.
 - **Agent hours** are five-minute windows with at least one response, added up over all sessions. They are an estimate of activity, not billing.
 - **Messages** come from the prompt history. Slash and shell commands are left out, and so is the same text sent twice within five seconds in one session. Word counts are messages that contain a word (Italian and English) and skip messages over 1,500 characters, which are usually pastes.
@@ -71,8 +85,8 @@ Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks".
 
 ## Limits
 
-- **Token totals are a minimum.** Claude Code deletes old sessions, by default after 30 days, so its tokens may cover only the last weeks. The card says when each log starts. To keep more from now on, raise `cleanupPeriodDays` in `~/.claude/settings.json`.
-- Other machines, cloud sessions and deleted logs are missing.
+- Claude Code deletes old sessions, by default after 30 days. To keep more from now on, raise `cleanupPeriodDays` in `~/.claude/settings.json`. Without its summary, the totals cover only the logs still there, and the pages say so.
+- Other machines and cloud sessions are missing, and so are deleted Codex logs.
 - Prompts sent by scripts or other agents can end up in the message history. Use `--exclude`.
 - Antigravity is not supported.
 

@@ -1,0 +1,8 @@
+{
+  "name": "ok-wrapped",
+  "description": "Your year with Claude Code and Codex, from the logs already on your computer: tokens, models, cost at API prices and a card to share.",
+  "author": {"name": "Luca Tam"},
+  "homepage": "https://github.com/LucaTamSapienza/ok-wrapped",
+  "repository": "https://github.com/LucaTamSapienza/ok-wrapped",
+  "license": "MIT"
+}
