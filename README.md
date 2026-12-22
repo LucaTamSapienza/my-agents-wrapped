@@ -37,22 +37,22 @@ On Windows use `py` instead of `python3`. If your agents run inside WSL, run it 
 
 Everyone runs it on their own computer and sends the card. There is no online ranking, no account and no upload.
 
-Your level comes from the tokens of your best month:
+Your level comes from the tokens of the whole year:
 
-| Level | Tokens in the month | Developers in the source |
-|---|---|---|
-| 10 Philharmonic | over 50 billion | |
-| 9 Orchestra | 20 to 50 billion | |
-| 8 Big band | 10 to 20 billion | levels 8 to 10: 4 of 37 (11%) |
-| 7 Band | 5 to 10 billion | |
-| 6 Sextet | 2 to 5 billion | |
-| 5 Quintet | 1 to 2 billion | levels 5 to 7: 21 of 37 (57%) |
-| 4 Quartet | 500 million to 1 billion | |
-| 3 Trio | 200 to 500 million | |
-| 2 Duo | 50 to 200 million | |
-| 1 Solo | under 50 million | levels 1 to 4: 12 of 37 (32%) |
+| Level | Tokens in the year |
+|---|---|
+| 10 Philharmonic | over 250 billion |
+| 9 Orchestra | 100 to 250 billion |
+| 8 Big band | 50 to 100 billion |
+| 7 Band | 25 to 50 billion |
+| 6 Sextet | 10 to 25 billion |
+| 5 Quintet | 5 to 10 billion |
+| 4 Quartet | 1 to 5 billion |
+| 3 Trio | 500 million to 1 billion |
+| 2 Duo | 100 to 500 million |
+| 1 Solo | under 100 million |
 
-The shares are the October 2026 figures in [The State of AI Coding in 2026](https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026) by Santiago Yeomans, TokenMaxxer (15 December 2026), which reports three bands (under 1, 1 to 10, over 10 billion) and a median of about 2 billion. Splitting them into ten steps, and the names, are our choice. The source describes developers who publish their usage and, in the author's words, "skew heavy": not the average developer. More tokens does not mean better work.
+The steps and the names are our choice. The reference on the page, about 33 billion, is an average we compute from [The State of AI Coding in 2026](https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026) by Santiago Yeomans, TokenMaxxer (15 December 2026): 1.31 trillion tokens by 40 developers between 1 January and 13 December 2026. They publish their usage and, in the author's words, "skew heavy", so it is not the average developer, and a few very heavy users pull it up. More tokens does not mean better work.
 
 ## What the pages contain
 

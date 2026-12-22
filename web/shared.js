@@ -25,15 +25,15 @@ const HERO = PARTS.reduce((a, p) => a + p[1], 0), POSTER = ["#fff", "#FF7A4D", "
 const DOT = HERO < 300 ? 1 / Math.ceil(600 / Math.max(1, HERO)) : (() => { for (let e = 0; e < 13; e++) for (const m of [1, 2, 5]) if (HERO / (m * 10 ** e) <= 4200) return m * 10 ** e; })();
 const DOTS = PARTS.map(p => Math.max(1, Math.round(p[1] / DOT)));
 const UNIT = U ? unit(HERO) : [big(HERO)[1], HERO === 1 ? t("message", "messaggio") : t("messages", "messaggi")].filter(Boolean).join(" ");
-/* Ten steps over the best month. The steps and names are ours; the shares are from TokenMaxxer, "The State of AI Coding in 2026":
-   37 developers in October 2026, 12 under 1 billion, 21 up to 10 billion, 4 above, median 2 billion. */
+/* Ten steps over the tokens of the year. The steps and names are ours; the average is from TokenMaxxer, "The State of AI Coding
+   in 2026": 1.31 trillion tokens by 40 developers, 1 January to 13 December 2026, so about 33 billion each. */
+const AVERAGE = 1313604995996 / 40;
 const SOURCE = "https://tokenmaxxer.xyz/blog/state-of-ai-coding-2026";
-const FROM = [0, 5e7, 2e8, 5e8, 1e9, 2e9, 5e9, 1e10, 2e10, 5e10];
+const FROM = [0, 1e8, 5e8, 1e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11];
 const LEVELS = ["Solo", "Duo", "Trio", t("Quartet", "Quartetto"), t("Quintet", "Quintetto"), t("Sextet", "Sestetto"), "Band", "Big band", "Orchestra", t("Philharmonic", "Filarmonica")];
-const GROUPS = [[8, 10, 4], [5, 7, 21], [1, 4, 12]]; // first level, last level, developers
 const MT = [...Array(12)].map((_, i) => U ? Object.values(U.agents).reduce((s, a) => s + a.months[i], 0) : 0), BEST = Math.max(...MT);
 const longM = i => new Date(2024, i, 15).toLocaleDateString(L === "it" ? "it-IT" : "en-US", {month: "long"});
-const LV = FROM.filter(x => BEST >= x).length; // 1 to 10
+const levelOf = x => FROM.filter(y => x >= y).length, LV = levelOf(HERO); // 1 to 10
 const hour = h => L === "it" ? `${h}:00` : `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 const rand = s => () => (s = Math.imul(s ^ s >>> 15, s | 1), s ^= s + Math.imul(s ^ s >>> 7, s | 61), ((s ^ s >>> 14) >>> 0) / 4294967296);
 

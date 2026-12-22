@@ -20,7 +20,7 @@ q("key").innerHTML=PARTS.map(([k,v],i)=>`<b style="--c:${POSTER[i]}">${k} ${bigs
 const f=U?[[n(U.calls),t(`${U.calls===1?"action":"actions"} by the agents`,`${U.calls===1?"azione fatta":"azioni fatte"} dagli agenti`)],[work(U.minutes)[0],t(`${work(U.minutes)[1]} of agent work`,`${work(U.minutes)[1]} di lavoro degli agenti`)]]:[];
 if(T.messages)f.push([n(T.messages),t(`${T.messages===1?"message":"messages"} from me since ${day(D.first)}`,`${T.messages===1?"messaggio mio":"messaggi miei"} ${dal(D.first)}`)],[`${n(T.days)}<small> / ${n(D.span)}</small>`,t("days active","giorni in cui ho scritto")]);
 q("facts").innerHTML=f.map(([a,b])=>`<div><dt>${b}</dt><dd>${a}</dd></div>`).join("");
-q("level").textContent=U?t(`Level ${LV} of 10, ${LEVELS[LV-1]}: ${bigs(BEST)} in ${longM(MT.indexOf(BEST))}`,`Livello ${LV} su 10, ${LEVELS[LV-1]}: ${bigs(BEST)} a ${longM(MT.indexOf(BEST))}`):"";
+q("level").textContent=U?t(`Level ${LV} of 10: ${LEVELS[LV-1]}`,`Livello ${LV} su 10: ${LEVELS[LV-1]}`):"";
 q("end").textContent=P.thanks?t(`${n(P.thanks)} “thanks”`,`${n(P.thanks)} «grazie»`):"";
 document.fonts.load("800 100px Bricolage").then(()=>dotWord(q("c"),big(HERO)[0],DOTS,POSTER)(1));
 </script></body></html>
