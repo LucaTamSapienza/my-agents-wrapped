@@ -1,11 +1,11 @@
 # ok-wrapped
 
-Your year with coding agents, told by how you talk to them: how often you say "ok", how often you say "thanks", how long your prompts are and when you write them.
+Your year with coding agents, from the logs already on your computer: tokens, models, actions, hours of agent work, and how you talk to them.
 
-It reads the prompt history that **Claude Code**, **Codex** and **Grok** (the terminal app) already keep on your computer, and makes:
+It reads **Claude Code**, **Codex** and **Grok** (the terminal app, messages only) and makes:
 
-- `report.html`, a private page with all the charts;
-- `card.png`, a 4:5 card to share. Every dot is one message.
+- `report.html`, a page with all the charts;
+- `card.png`, a 4:5 card to share, with your token count written in dots. Every dot is a round amount of tokens.
 
 ## Run it
 
@@ -19,25 +19,29 @@ python3 ok_wrapped.py --name Ada --lang it  # Italian
 | Option | What it does |
 |---|---|
 | `--year 2026` | the year to read (default: this one) |
+| `--only claude,codex` | the agents to include (default: all) |
 | `--exclude REGEX` | leaves out matching messages, for example prompts your own scripts send. Repeatable |
 | `--out DIR` | where to write (default: `wrapped/`, ignored by git) |
 | `--no-open` | does not open the report |
 
-## Before you share
+## What the pages contain
 
-The card only shows totals and a fixed list of words ("ok", "thanks"...). **The report also lists your most used words, which can include client or project names: keep it private.**
+Totals, dates, model names, and counts of a fixed list of words ("ok", "thanks"...). No prompts, no project names, no other words you typed. MCP tools are grouped under "MCP" because server names can reveal clients.
 
 ## How it counts
 
-- Counts are messages that contain a word, not occurrences. The words are Italian and English.
-- Slash commands and shell commands are left out. So is the same text sent twice within five seconds in one session.
-- Messages over 1,500 characters are treated as pastes: they count as messages, but their words do not.
-- Hours use your computer's current time zone.
+- **Tokens** are input, cache and output together. Most of them are context read again from cache before every step; the report shows the split.
+- **Each response counts once.** Claude Code writes a response on several log lines and repeats its full usage on each: adding up the lines about doubled the total in the logs this was built on.
+- **Actions** are tool calls, each counted once. Waiting tools are left out.
+- **Agent hours** are five-minute windows with at least one response, added up over all sessions. They are an estimate of activity, not billing.
+- **Messages** come from the prompt history. Slash and shell commands are left out, and so is the same text sent twice within five seconds in one session. Word counts are messages that contain a word (Italian and English) and skip messages over 1,500 characters, which are usually pastes.
+- Dates and hours use your computer's current time zone.
 
 ## Limits
 
-- It sees only what is in the history files on this computer. Other machines, cloud sessions and deleted history are missing.
-- Prompts sent by scripts or other agents can end up in the same history. Use `--exclude`.
+- **Token totals are a minimum.** Claude Code deletes old sessions, by default after 30 days, so its tokens may cover only the last weeks. The card says when each log starts. To keep more from now on, raise `cleanupPeriodDays` in `~/.claude/settings.json`.
+- Other machines, cloud sessions and deleted logs are missing.
+- Prompts sent by scripts or other agents can end up in the message history. Use `--exclude`.
 - Antigravity is not supported.
 
 ## Tests

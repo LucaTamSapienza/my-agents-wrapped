@@ -1,6 +1,6 @@
-/* One look on purpose: a printed poster in one strong blue. Blue = everything you wrote. Tomato = thank you, and nothing else. */
+/* One look on purpose: a printed poster in one strong blue. The number is written with its own units: every dot is a share of the tokens. */
 @font-face{font-family:"Bricolage";src:url(data:font/woff2;base64,{{FONT}}) format("woff2");font-weight:200 800}
-:root{--blue:#2F43F5;--deep:#2131C9;--paper:#ECEEF5;--ink:#12163A;--soft:#5A6088;--line:#CDD2E6;--thanks:#FF6A3D;--on:#FFFFFF;--on-soft:#CDD3FF;
---a0:#2F43F5;--a1:#B86E00;--a2:#0B8F7A;color-scheme:light}
+:root{--blue:#2F43F5;--deep:#2131C9;--paper:#ECEEF5;--ink:#12163A;--soft:#5A6088;--line:#CDD2E6;--on:#FFFFFF;--on-soft:#CDD3FF;
+--a0:#2F43F5;--a1:#E2511F;--a2:#0B8F7A;color-scheme:light}
 *{box-sizing:border-box;margin:0}
 body{font-family:"Bricolage",ui-sans-serif,system-ui,sans-serif;color:var(--ink);background:var(--paper);-webkit-font-smoothing:antialiased;font-optical-sizing:auto}

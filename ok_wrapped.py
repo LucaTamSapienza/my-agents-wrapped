@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""ok-wrapped: a year-in-review of how you talk to your coding agents.
+"""ok-wrapped: your year with coding agents, from the logs already on this computer.
 
-Reads the prompt history that Claude Code, Codex and Grok keep on this computer
-and writes a private report plus a shareable card. Standard library only, no network.
+Reads what Claude Code, Codex and Grok keep locally: tokens, models, tool calls and
+prompt history. Writes a report and a shareable card. Standard library only, no network.
 """
-import argparse, base64, collections, datetime as dt, json, os, re, shutil, statistics, subprocess, sys, tempfile, unicodedata, webbrowser
+import argparse, base64, collections, concurrent.futures, datetime as dt, json, os, re, shutil, statistics, subprocess, sys, tempfile, webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -23,29 +23,6 @@ PHRASES = {
     "sorry": r"\b(?:scusa|scusami|sorry)\b",
 }
 PHRASES = {k: re.compile(v, re.I) for k, v in PHRASES.items()}
-
-STOP = set("""a ad ai al alla alle allo anche ancora avere aver che chi ci cioè col come con così cosa cose cui da dai dal dalla dalle
-dei del della delle dello di dopo dove due e ed era essere fa fai far fare fatto fino fra gli ha hai hanno ho i il in infatti io la le lei li lo
-loro lui ma me meno mi mia mio molto ne nei nel nella nelle noi non nostro o ogni per perché perche però più po poi prima proprio può puoi qua qual
-quale quali quando quanto quella quelle quelli quello questa queste questi questo qui quindi sara sarà se sei sempre senza si sia siamo sono sta
-stai sto stato su sua sul sulla sulle suo te ti tra tu tua tuo tutta tutte tutti tutto un una uno va vai vi voglio vorrei adesso ora allora
-già magari solo invece bene okay ok fosse abbiamo devi deve devo dobbiamo dato altro altri altra altre alcune alcuni stesso sotto sopra
-the and for that this with you your are was were have has had not but can could would should will just from they them then than there here
-what when where which who how why all any our out its it's i'm don't into about also like make want need use using get got let
-been being does did doing done some more most other only over very same too each because after before now one two""".split())
-STOP |= {"dell", "nell", "sull", "dall", "all", "quell", "quest", "tutt", "com", "http", "https", "www", "image", "pasted", "text", "lines", "is", "to", "of", "it", "on", "as", "an", "be", "we", "my", "so", "or", "if", "do", "at", "by", "no", "sì", "yes"}
-STOP |= set("""qualcosa posso possiamo dentro fuori dici dire mai volta volte faccio secondo parte serve forse oltre quanti ogni circa
-sembra vedi vedere andare avanti comunque praticamente quindi insomma diciamo cioe penso credo pensi abbia deve sapere capire
-didn't doesn't isn't can't think know see one thing things way really still even something""".split())
-
-
-def fold(word):
-    """perché, perchè and perche are the same word."""
-    return "".join(c for c in unicodedata.normalize("NFD", word.lower().replace("’", "'")) if not unicodedata.combining(c))
-
-
-STOP = {fold(w) for w in STOP}
-
 
 def _jsonl(path):
     try:
@@ -89,6 +66,158 @@ def read_grok():
             yield ts, r.get("session_id"), r.get("prompt")
 
 
+def _claude_usage(path):
+    """One entry per response. Claude Code repeats a response on several lines, each with its full usage."""
+    seen, tools = {}, {}
+    with open(path, "rb") as fh:
+        for line in fh:
+            if b'"usage"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+                m = e["message"]
+                u, rid, ts = m["usage"], m["id"], e["timestamp"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if e.get("type") != "assistant" or not u:
+                continue
+            out = u.get("output_tokens") or 0
+            if rid not in seen or out >= seen[rid][4]:
+                fresh = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+                seen[rid] = (ts, m.get("model") or "", fresh, u.get("cache_read_input_tokens") or 0, out)
+            for b in m.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    tools[b.get("id")] = (ts, b.get("name") or "")
+    return str(path), seen, tools
+
+
+def _codex_usage(path):
+    """token_count events carry the last request and a running total; an unchanged total is a repeat."""
+    seen, tools, model, prev = {}, {}, "", None
+    with open(path, "rb") as fh:
+        for line in fh:
+            count, call = b'"token_count"' in line, b'_call"' in line[:220]
+            if not (count or call or b'"turn_context"' in line[:220]):
+                continue
+            try:
+                e = json.loads(line)
+                p, ts = e["payload"], e["timestamp"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if e.get("type") == "turn_context":
+                model = p.get("model") or model
+            elif p.get("type") in ("function_call", "custom_tool_call", "local_shell_call"):
+                tools[p.get("call_id")] = (ts, p.get("name") or "shell")
+            elif p.get("type") == "token_count" and p.get("info"):
+                total, last = p["info"].get("total_token_usage") or {}, p["info"].get("last_token_usage") or {}
+                key = (total.get("total_tokens"), total.get("input_tokens"), total.get("output_tokens"), last.get("total_tokens"))
+                if key != prev:
+                    cached = last.get("cached_input_tokens") or 0
+                    seen[key] = (ts, model, max(0, (last.get("input_tokens") or 0) - cached), cached, last.get("output_tokens") or 0)
+                prev = key
+    return str(path), seen, tools
+
+
+def usage_files(year):
+    codex = _env_dir("CODEX_HOME", ".codex")
+    return {
+        "Claude Code": (_claude_usage, list((_env_dir("CLAUDE_CONFIG_DIR", ".claude") / "projects").rglob("*.jsonl"))),
+        # A session file sits under the day it started, so one opened in December can run into this year.
+        "Codex": (_codex_usage, [p for y in (year - 1, year) for p in (codex / "sessions" / str(y)).rglob("*.jsonl")] + list((codex / "archived_sessions").rglob("*.jsonl"))),
+    }
+
+
+def tool_name(name):
+    if name.startswith("mcp__"):
+        return "MCP"  # server names can reveal clients and projects
+    return {"Bash": "Shell", "exec_command": "Shell", "shell": "Shell", "shell_command": "Shell", "exec": "Shell", "js": "JavaScript", "apply_patch": "Edit", "MultiEdit": "Edit", "Task": "Agent", "spawn_agent": "Agent"}.get(name, name)
+
+
+IDLE = {"wait", "wait_agent", "sleep"}  # an agent waiting is not an action
+
+
+def model_name(m):
+    m = re.sub(r"-\d{8}$", "", m)
+    if m.startswith("claude-"):
+        w = m[7:].split("-")
+        return " ".join([x.capitalize() for x in w if not x.isdigit()] + [".".join(x for x in w if x.isdigit())]).strip()
+    if m.startswith("gpt-"):
+        v, *rest = m[4:].split("-")
+        return " ".join([f"GPT-{v}"] + [x.capitalize() for x in rest])
+    return m or "?"
+
+
+def read_usage(year, only):
+    """Merge every log file, then count each response and each tool call once."""
+    jobs = [(agent, fn, p) for agent, (fn, files) in usage_files(year).items() if agent in only for p in files]
+    if not jobs:
+        return None
+    print(f"Reading {len(jobs)} session logs...", file=sys.stderr)
+    rows, calls = {}, {}
+    with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, min(5, (os.cpu_count() or 2) - 2))) as pool:
+        futures = {pool.submit(fn, p): agent for agent, fn, p in jobs}
+        for f in concurrent.futures.as_completed(futures):
+            try:
+                path, seen, tools = f.result()
+            except OSError:
+                continue
+            agent = futures[f]
+            for k, r in seen.items():
+                old = rows.get((agent, k))
+                if old is None or r[4] > old[4]:
+                    rows[agent, k] = (*r, path)
+            for k, c in tools.items():
+                calls.setdefault((agent, k), c)
+    return summarize_usage(rows, calls, year)
+
+
+def local(ts):
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone()
+
+
+SLOT = 5  # minutes
+
+
+def summarize_usage(rows, calls, year):
+    agents, models, days, slots = {}, collections.Counter(), collections.Counter(), collections.defaultdict(set)
+    owner, sessions = {}, collections.Counter()
+    for (agent, _), (ts, model, fresh, cached, out, path) in rows.items():
+        total = fresh + cached + out
+        when = local(ts)
+        if not total or when.year != year:
+            continue
+        a = agents.setdefault(agent, {"fresh": 0, "cached": 0, "out": 0, "months": [0] * 12, "first": when.date().isoformat(), "calls": 0})
+        a["fresh"] += fresh; a["cached"] += cached; a["out"] += out
+        a["months"][when.month - 1] += total
+        a["first"] = min(a["first"], when.date().isoformat())
+        name = model_name(model)
+        models[name] += total; owner[name] = agent
+        days[when.date().isoformat()] += total
+        sessions[path] += total
+        slots[int(when.timestamp()) // (SLOT * 60)].add(path)
+    if not agents:
+        return None
+    tools = collections.Counter()
+    for (agent, _), (ts, name) in calls.items():
+        if agent in agents and name not in IDLE and local(ts).year == year:
+            tools[tool_name(name)] += 1
+            agents[agent]["calls"] += 1
+    crowd = max(slots, key=lambda s: (len(slots[s]), s))
+    for a in agents.values():
+        a["total"] = a["fresh"] + a["cached"] + a["out"]
+    return {
+        "agents": agents,
+        "total": sum(a["total"] for a in agents.values()),
+        **{k: sum(a[k] for a in agents.values()) for k in ("fresh", "cached", "out", "calls")},
+        "models": [[m, v, owner[m]] for m, v in models.most_common()],
+        "tools": tools.most_common(8),
+        "peak_day": list(days.most_common(1)[0]),
+        "sessions": len(sessions),
+        "hours": round(sum(len(v) for v in slots.values()) * SLOT / 60),
+        "crowd": [len(slots[crowd]), dt.datetime.fromtimestamp(crowd * SLOT * 60).date().isoformat()],
+    }
+
+
 SOURCES = {"Claude Code": read_claude, "Codex": read_codex, "Grok": read_grok}
 
 
@@ -106,11 +235,6 @@ def clean(rows, year, exclude=()):
             continue
         out.append((when, text))
     return out
-
-
-def words(text):
-    text = re.sub(r"https?://\S+|\S*[/\\@_]\S*|`[^`]*`", " ", text)
-    return re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", text)
 
 
 BINS = [(1, 1), (2, 5), (6, 10), (11, 20), (21, 50), (51, 100), (101, None)]
@@ -134,7 +258,7 @@ def summarize(messages):
     }
 
 
-def build(data, year):
+def build(data, year, usage=None):
     everything = sorted((m for v in data.values() for m in v), key=lambda m: m[0])
     if not everything:
         return None
@@ -146,19 +270,9 @@ def build(data, year):
         streak = streak + 1 if per_day[day] else 0
         best = max(best, streak)
         day += dt.timedelta(1)
-    vocab, spelling = collections.Counter(), collections.defaultdict(collections.Counter)
-    for _, t in everything:
-        if len(t) <= PASTE_CHARS:
-            seen = {}
-            for w in words(t):
-                seen.setdefault(fold(w), w.lower())
-            vocab.update(seen.keys())  # messages containing the word, not occurrences
-            for k, w in seen.items():
-                spelling[k][w] += 1
-    top = [(spelling[w].most_common(1)[0][0], n) for w, n in vocab.most_common(600) if len(w) > 2 and w not in STOP and w.split("'")[0] not in STOP][:40]
     busiest = max(per_day, key=lambda d: (per_day[d], d))
     return {
-        "year": year,
+        "year": year, "usage": usage,
         "first": first.isoformat(), "last": last.isoformat(), "span": (last - first).days + 1,
         "total": summarize(everything),
         "agents": {k: summarize(v) for k, v in data.items() if v},
@@ -166,14 +280,11 @@ def build(data, year):
         "calendar": {d.isoformat(): n for d, n in sorted(per_day.items())},
         "streak": best,
         "busiest": [busiest.isoformat(), per_day[busiest]],
-        "top_words": top,
     }
 
 
 def render(template, stats, lang, name):
     font = base64.b64encode((ROOT / "web" / "bricolage.woff2").read_bytes()).decode()
-    if template == "card.html":  # the card never receives your own words
-        stats = {k: v for k, v in stats.items() if k != "top_words"}
     payload = json.dumps({**stats, "lang": lang, "name": name}, ensure_ascii=False).replace("<", "\\u003c")
     html = (ROOT / "web" / template).read_text(encoding="utf-8")
     shared = (ROOT / "web" / "shared.js").read_text(encoding="utf-8")
@@ -208,6 +319,7 @@ def main(argv=None):
     ap.add_argument("--year", type=int, default=dt.date.today().year)
     ap.add_argument("--lang", choices=["en", "it"], default="en")
     ap.add_argument("--name", default="", help="name to print on the card")
+    ap.add_argument("--only", default="claude,codex,grok", help="agents to include, comma separated: claude,codex,grok")
     ap.add_argument("--exclude", action="append", default=[], metavar="REGEX", help="drop matching messages, e.g. prompts sent by your own scripts")
     ap.add_argument("--out", type=Path, default=Path("wrapped"))
     ap.add_argument("--no-open", action="store_true")
@@ -216,8 +328,13 @@ def main(argv=None):
         exclude = [re.compile(x, re.I) for x in a.exclude]
     except re.error as e:
         ap.error(f"--exclude is not a valid regular expression: {e}")
-    data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items()}
-    stats = build(data, a.year)
+    keys = {"claude": "Claude Code", "codex": "Codex", "grok": "Grok"}
+    unknown = [x for x in a.only.split(",") if x.strip() not in keys]
+    if unknown:
+        ap.error(f"--only does not know {', '.join(unknown)}")
+    only = {keys[x.strip()] for x in a.only.split(",")}
+    data = {k: clean(read(), a.year, exclude) for k, read in SOURCES.items() if k in only}
+    stats = build(data, a.year, read_usage(a.year, only))
     if not stats:
         sys.exit(f"No prompts found for {a.year}. Looked for Claude Code, Codex and Grok history in your home folder.")
     a.out.mkdir(parents=True, exist_ok=True)
@@ -227,9 +344,10 @@ def main(argv=None):
     png.unlink(missing_ok=True)
     made = screenshot(card, png, 1080, 1350)
     for k, v in stats["agents"].items():
-        print(f"{k:12} {v['messages']:>6} messages")
-    print(f"\nReport (private): {report}")
-    print(f"Card (to share):  {png if made else str(card) + '  (install Chrome to get a PNG)'}")
+        u = ((stats["usage"] or {}).get("agents") or {}).get(k)
+        print(f"{k:12} {v['messages']:>6} messages" + (f"  {u['total'] / 1e9:8.2f}B tokens since {u['first']}" if u else ""))
+    print(f"\nReport: {report}")
+    print(f"Card:   {png if made else str(card) + '  (install Chrome to get a PNG)'}")
     if not a.no_open:
         webbrowser.open(report.resolve().as_uri())
 

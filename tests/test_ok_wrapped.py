@@ -47,16 +47,12 @@ class Cleaning(unittest.TestCase):
 
 
 class Output(unittest.TestCase):
-    def test_top_words_merge_accents_and_skip_stopwords(self):
-        s = ok.build({"Claude Code": msgs("perchè deploy", "perche deploy", "così deploy")}, 2026)
-        self.assertEqual(s["top_words"], [("deploy", 3)])
-
-    def test_card_never_contains_your_words(self):
-        s = ok.build({"Codex": msgs("secretclient ok", "</script><b>x")}, 2026)
-        self.assertNotIn("secretclient", ok.render("card.html", s, "en", ""))
-        report = ok.render("report.html", s, "en", "</script><img>")
-        self.assertIn("secretclient", report)
-        self.assertNotIn("</script><img>", report)
+    def test_pages_never_contain_your_words(self):
+        s = ok.build({"Codex": msgs("secretclient ok", "secretclient </script><b>x")}, 2026)
+        for page in ("card.html", "report.html"):
+            html = ok.render(page, s, "en", "</script><img>")
+            self.assertNotIn("secretclient", html)
+            self.assertNotIn("</script><img>", html)
 
     def test_no_network_in_pages(self):
         s = ok.build({"Codex": msgs("ok")}, 2026)
@@ -70,6 +66,42 @@ class Output(unittest.TestCase):
             (g / "prompt_history.jsonl").write_text(json.dumps({"timestamp": "2026-12-08T00:46:14.531064Z", "prompt": "yo", "is_bash": False}) + "\n")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d, "CODEX_HOME": d}), mock.patch.object(Path, "home", return_value=home):
                 self.assertEqual([[r[2] for r in f()] for f in ok.SOURCES.values()], [["ok"], ["hi"], ["yo"]])
+
+
+def lines(path, rows):
+    path.write_text("not json\n" + "\n".join(json.dumps(r) for r in rows) + "\n")
+    return path
+
+
+class Usage(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); self.dir = Path(d.name)
+
+    def test_claude_response_on_many_lines_counts_once(self):
+        def row(rid, out, tool):
+            return {"type": "assistant", "timestamp": "2026-12-01T10:00:00Z", "message": {"id": rid, "model": "claude-opus-5-6",
+                    "usage": {"input_tokens": 5, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 100, "output_tokens": out},
+                    "content": [{"type": "tool_use", "id": tool, "name": "mcp__client__query"}]}}
+        path, seen, tools = ok._claude_usage(lines(self.dir / "a.jsonl", [row("m1", 1, "t1"), row("m1", 7, "t2"), row("m2", 3, "t2")]))
+        u = ok.summarize_usage({("Claude Code", k): (*r, path) for k, r in seen.items()}, {("Claude Code", k): c for k, c in tools.items()}, 2026)
+        self.assertEqual((u["fresh"], u["cached"], u["out"], u["calls"]), (30, 200, 10, 2))
+        self.assertEqual(u["tools"], [("MCP", 2)])  # server names stay out
+        self.assertEqual(u["models"][0][:2], ["Opus 5.6", 240])
+
+    def test_codex_repeated_totals_count_once_and_waits_are_not_actions(self):
+        def count(total, inp, cached, out):
+            return {"timestamp": "2026-12-01T10:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {
+                "total_token_usage": {"total_tokens": total}, "last_token_usage": {"input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out}}}}
+        def call(i, name):
+            return {"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": {"type": "function_call", "call_id": i, "name": name}}
+        ctx = {"timestamp": "2026-12-01T10:00:00Z", "type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}
+        path, seen, tools = ok._codex_usage(lines(self.dir / "b.jsonl", [ctx, count(110, 100, 80, 10), count(110, 100, 80, 10), count(230, 115, 100, 5), call("c1", "exec"), call("c2", "wait")]))
+        u = ok.summarize_usage({("Codex", k): (*r, path) for k, r in seen.items()}, {("Codex", k): c for k, c in tools.items()}, 2026)
+        self.assertEqual((u["fresh"], u["cached"], u["out"], u["calls"]), (35, 180, 15, 1))
+        self.assertEqual(u["models"][0][0], "GPT-6.2 Sol")
+
+    def test_other_years_left_out(self):
+        self.assertIsNone(ok.summarize_usage({("Codex", 1): ("2025-06-01T10:00:00Z", "gpt-5", 1, 1, 1, "f")}, {}, 2026))
 
 
 if __name__ == "__main__":

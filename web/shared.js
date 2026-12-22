@@ -4,17 +4,25 @@ const t = (en, it) => L === "it" ? it : en;
 const T = D.total, P = T.phrases;
 const LABEL = {ok: "ok", why: t("why", "perché"), like: t("I like", "mi piace"), dislike: t("I don't like", "non mi piace"), no: "no",
   hmm: t("hmm", "mh"), thanks: t("thanks", "grazie"), please: t("please", "per favore"), sorry: t("sorry", "scusa")};
-// The poster word is "ok" unless you never say it.
-const HERO = P.ok >= 20 ? "ok" : Object.keys(P).filter(k => k !== "thanks").sort((a, b) => P[b] - P[a])[0];
 const day = (iso, o = {day: "numeric", month: "long"}) => new Date(iso + "T12:00").toLocaleDateString(L === "it" ? "it-IT" : "en-US", o);
+const U = D.usage;
+/* 28500000000 -> ["28.5", "billion"] */
+const big = x => { const [v, u] = x >= 1e9 ? [x / 1e9, t("billion", "miliardi")] : x >= 1e6 ? [x / 1e6, t("million", "milioni")] : x >= 1e4 ? [x / 1e3, t("thousand", "mila")] : [x, ""]; return [v >= 100 || !u ? n(v) : dec(v), u]; };
+const bigs = x => big(x).join(" ").trim();
+// The poster number: tokens, or messages when an agent keeps no token log. Each dot is a round amount.
+const PARTS = Object.entries(U ? U.agents : D.agents).map(([k, a]) => [k, U ? a.total : a.messages]);
+const HERO = PARTS.reduce((a, p) => a + p[1], 0), POSTER = ["#fff", "#FF7A4D", "#8FF0D6"];
+const DOT = (() => { for (let e = 0; e < 13; e++) for (const m of [1, 2, 5]) if (HERO / (m * 10 ** e) <= 4200) return m * 10 ** e; })();
+const DOTS = PARTS.map(p => Math.max(1, Math.round(p[1] / DOT)));
+const UNIT = [big(HERO)[1], U ? t("tokens", "token") : t("messages", "messaggi")].filter(Boolean).join(L === "it" && U && HERO >= 1e6 ? " di " : " ");
 const hour = h => L === "it" ? `${h}:00` : `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
 const rand = s => () => (s = Math.imul(s ^ s >>> 15, s | 1), s ^= s + Math.imul(s ^ s >>> 7, s | 61), ((s ^ s >>> 14) >>> 0) / 4294967296);
 
-/* Write a word with exactly `count` dots, one per message, plus `special` dots in the second colour. */
-function dotWord(canvas, word, count, special, colors) {
+/* Write a word with exactly sum(counts) dots. Colours fill it from left to right, in proportion. */
+function dotWord(canvas, word, counts, colors) {
   const box = canvas.getBoundingClientRect(), W = box.width, H = box.height, k = Math.max(2, devicePixelRatio || 1);
   canvas.width = W * k; canvas.height = H * k;
-  const total = count + special, m = document.createElement("canvas"); m.width = W; m.height = H;
+  const total = counts.reduce((a, b) => a + b, 0), m = document.createElement("canvas"); m.width = W; m.height = H;
   const g = m.getContext("2d", {willReadFrequently: true});
   g.font = `800 100px Bricolage`; let b = g.measureText(word);
   const w0 = b.actualBoundingBoxLeft + b.actualBoundingBoxRight, h0 = b.actualBoundingBoxAscent + b.actualBoundingBoxDescent;
@@ -31,14 +39,12 @@ function dotWord(canvas, word, count, special, colors) {
   // Any extra comes off the outline, never from inside the letters.
   const edge = ([x, y]) => { let c = 0; for (let a = 0; a < 12; a++) c += ink(x + Math.cos(a * .5236) * s, y + Math.sin(a * .5236) * s); return c; };
   if (pts.length > total) pts = pts.map(p => [p, edge(p) + R()]).sort((a, b) => b[1] - a[1]).slice(0, total).map(p => p[0]);
-  // Spread the special dots evenly: each one is the farthest of many random candidates.
-  const picked = new Set(), inner = pts.map((p, i) => i).filter(i => edge(pts[i]) === 12), pool = inner.length >= special * 4 ? inner : pts.map((p, i) => i);
-  while (picked.size < Math.min(special, pool.length)) { let best = -1, bd = -1; for (let i = 0; i < 60; i++) { const j = pool[R() * pool.length | 0]; if (picked.has(j)) continue; let d = 1e9; picked.forEach(q => d = Math.min(d, Math.hypot(pts[q][0] - pts[j][0], pts[q][1] - pts[j][1]))); if (d > bd) { bd = d; best = j; } } if (best >= 0) picked.add(best); }
+  pts.sort((a, b) => a[0] - b[0]); // then loosen the border between colours so it reads as dots, not as a cut
+  const key = pts.map((p, i) => [p, p[0] + (R() + R() - 1) * W * .045]).sort((a, b) => a[1] - b[1]).map(p => p[0]), tone = []; counts.forEach((q, i) => { for (let j = 0; j < q; j++) tone.push(colors[i]); });
   const c = canvas.getContext("2d");
   return p => {
     c.setTransform(k, 0, 0, k, 0, 0); c.clearRect(0, 0, W, H);
     const dot = (x, y, r, f) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
-    pts.forEach(([x, y], i) => { if (picked.has(i)) return; const q = Math.min(1, Math.max(0, p * 1.7 - .7 * x / W)), e = 1 - (1 - q) ** 3; dot(x, y, s * .41 * e, colors[0]); });
-    const e = Math.min(1, Math.max(0, p * 3 - 2)); if (e > 0) picked.forEach(i => { dot(pts[i][0], pts[i][1], s * 1.02 * e, colors[2]); dot(pts[i][0], pts[i][1], s * .8 * e, colors[1]); });
+    key.forEach(([x, y], i) => { const q = Math.min(1, Math.max(0, p * 1.7 - .7 * x / W)), e = 1 - (1 - q) ** 3; dot(x, y, s * .41 * e, tone[i]); });
   };
 }
